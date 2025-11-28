@@ -1,0 +1,1080 @@
+---
+title: "Roth Conversion + DAF Tax Model (Single Year, 2025)"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, digits = 2)
+```
+
+## Overview
+
+This notebook models **Federal + Virginia taxes** for three scenarios:
+
+1. **Baseline** – no Roth conversion
+2. **Roth Only** – Roth conversion, no change to giving
+3. **Roth + DAF** – Roth conversion + charitable gift (e.g. appreciated stock)
+
+Included:
+- Roth conversion as taxable income
+- Social Security taxation (Pub. 915 logic)
+- Standard vs itemized deduction
+- Charitable deduction (30%/60% AGI limits)
+- Federal tax (ordinary + LTCG)
+- NIIT, IRMAA, Virginia tax (simplified)
+
+---
+
+## 1. Global Parameters & Tax Tables
+
+```{r}
+# Filing context ----------------------------------------------------
+tax_year <- 2025
+filing_status <- "MFJ"
+age_primary <- 70
+age_spouse <- 70
+
+# NIIT thresholds ---------------------------------------------------
+niit_threshold <- function(filing_status) {
+  fs <- normalize_filing_status(filing_status)
+
+  thr <- switch(
+    fs,
+    "MFJ"    = 250000,
+    "SINGLE" = 200000,
+    "MFS"    = 125000,
+    "HOH"    = 200000,
+    stop("Unsupported filing status in niit_threshold: ", fs)
+  )
+
+  thr
+}
+
+# Standard deduction 2025 (simplified, excludes age 65+ bonus) ------
+standard_deduction_2025 <- function(filing_status,
+                                    age_primary,
+                                    age_spouse = NA) {
+
+  fs <- normalize_filing_status(filing_status)
+
+  base <- switch(
+    fs,
+    "MFJ"    = 31500,
+    "SINGLE" = 15750,
+    "MFS"    = 15750,
+    "HOH"    = 23625,
+    stop("Unsupported filing status in standard_deduction_2025 (should be impossible): ", fs)
+  )
+
+  # Traditional 65+ add-on (approx 2025 values, *not* the 6k bonus)
+  add_per_65 <- switch(
+    fs,
+    "MFJ"    = 1600,
+    "SINGLE" = 2000,
+    "MFS"    = 1600,
+    "HOH"    = 2000,
+    0
+  )
+
+  n_65 <- 0L
+  if (!is.na(age_primary) && age_primary >= 65) n_65 <- n_65 + 1L
+  if (fs == "MFJ" &&
+      !is.na(age_spouse) &&
+      age_spouse >= 65) n_65 <- n_65 + 1L
+
+  base + n_65 * add_per_65
+}
+
+# Federal LTCG brackets 2025 ----------------------------------------
+# Source: see, e.g. https://www.bankrate.com/investing/long-term-capital-gains-tax/#what-is-a-capital-gains-tax
+ltcg_brackets_2025 <- list(
+  MFJ = data.frame(
+    lower = c(0, 96701, 600051),
+    upper = c(96700, 600050, Inf),
+    rate  = c(0.00, 0.15, 0.20)
+  ),
+  SINGLE = data.frame(
+    lower = c(0, 48351, 533401),
+    upper = c(48350, 533400, Inf),
+    rate  = c(0.00, 0.15, 0.20)
+  )
+)
+
+# Federal ordinary brackets 2025 ------------------------------------
+federal_brackets_2025 <- list(
+  MFJ = data.frame(
+    lower = c(0,     23851,  96951, 206701, 394601, 501051, 751601),
+    upper = c(23850, 96950, 206700, 394600, 501050, 751600, Inf),
+    rate  = c(0.10, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37)
+  ),
+  SINGLE = data.frame(
+    lower = c(0,     11926,  48476, 103351, 197301, 250526, 626351),
+    upper = c(11925, 48475, 103350, 197300, 250525, 626350, Inf),
+    rate  = c(0.10, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37)
+  )
+)
+
+# VA standard deduction 2025 (approx) --------------------------------
+# https://www.tax.virginia.gov/news/new-virginia-tax-laws-july-1-2025
+va_standard_deduction <- function(filing_status) {
+  if (filing_status == "MFJ") {
+    return(17500)
+  }
+  if (filing_status == "SINGLE") {
+    return(8750)
+  }
+  stop("Unsupported filing status: ", filing_status)
+}
+```
+
+---
+
+## 2. Tax Functions
+
+### Standard Deduction 2025
+
+Current law for **tax year 2025** (post–One Big Beautiful Bill) looks like this:
+
+1. **Base standard deduction (2025)**  
+    IRS inflation table & news releases:
+    - $31,500 for **Married Filing Jointly**
+    - $15,750 for **Single / MFS**
+    - $23,625 for **Head of Household** [IRS+1](https://www.irs.gov/newsroom/irs-releases-tax-inflation-adjustments-for-tax-year-2026-including-amendments-from-the-one-big-beautiful-bill?utm_source=chatgpt.com)  
+2. **Traditional additional standard deduction (age 65+ or blind)**  
+    For 2025, the extra amount is:
+    - $1,600 **per spouse** for MFJ
+    - $2,000 for Single/HoH [Kiplinger+1](https://www.kiplinger.com/taxes/tax-deduction-change-for-those-over-65?utm_source=chatgpt.com)
+3. **New “Enhanced / bonus deduction for seniors” from OBBB**
+    - Extra **$6,000 per person age 65+**, 2025–2028 
+    - Available **in addition to** the base standard deduction and the usual age-65+ add-on
+    - And crucially, available whether you **standard-deduct or itemize** (it acts like its own deduction). [IRS+2](https://www.irs.gov/newsroom/one-big-beautiful-bill-act-tax-deductions-for-working-americans-and-seniors?utm_source=chatgpt.com)
+
+
+### Table 5. 2025 Rules for Common Deductions
+
+|Deduction|Who is Eligible?|Basic Rules|
+|---|---|---|
+|[State and local tax (SALT) deduction](https://bipartisanpolicy.org/blog/how-would-the-2025-house-tax-bill-change-the-salt-deduction/)*|Taxpayers who itemize|-Up to $40,000 of SALT deductible-For taxpayers making $500,000+ (regardless of filing status), max SALT phases down from $40,000 to $10,000|
+|Mortgage interest deduction (MID)*|Taxpayers who itemize|-Interest deductible on up to $750,000 of mortgage indebtedness-Eligible for primary or secondary homesMortgage insurance premiums now eligible|
+|Itemized charitable deduction*|Taxpayers who itemize|-Charitable donations deductible up to 60% of adjusted gross income (AGI)-Only contributions in excess of 0.5% of AGI are deductible|
+|Charitable deduction for nonitemizers**|Taxpayers who claim the standard deduction|-Up to $1,000 of cash donations deductible ($2,000 if married filing jointly)-Cash donations include cash, check, or credit card, but not goods or clothing|
+|Pass-through deduction (199A)*(also known as the Qualified Business Income deduction, or QBI)|Taxpayers who claim the standard deduction or who itemize|-Up to 20% of qualified business income is deductible-Deduction is restricted for high-income taxpayers|
+|[  <br>](https://bipartisanpolicy.org/explainer/the-2025-debate-no-taxes-on-tips-simplified/)[Tips deduction](https://bipartisanpolicy.org/explainer/the-2025-debate-no-taxes-on-tips-simplified/)**|Taxpayers who claim the standard deduction or who itemize|-Up to $25,000 of qualified tips deductible-Phases down for single taxpayers making $150,000+ (married filing jointly $300,000+)|
+|[  <br>](https://bipartisanpolicy.org/explainer/the-2025-tax-bill-no-taxes-on-overtime-simplified/)[Overtime (OT) deduction](https://bipartisanpolicy.org/explainer/the-2025-tax-bill-no-taxes-on-overtime-simplified/)**|Taxpayers who claim the standard deduction or who itemize|-Up to $12,500 of qualified OT compensation deductible ($25,000 if married filing jointly)-Phases down for single taxpayers making $150,000+ (married filing jointly $300,000+)|
+|[  <br>](https://bipartisanpolicy.org/explainer/the-2025-tax-bill-additional-6000-deduction-for-seniors-simplified/)[Senior deduction](https://bipartisanpolicy.org/explainer/the-2025-tax-bill-additional-6000-deduction-for-seniors-simplified/)**|Taxpayers age 65+|-Additional $6,000 deduction available for seniors 65+-Applies on top of the standard deduction and the additional senior deduction-Phases down for single taxpayers making $75,000+ (married filing jointly $150,000+)|
+|Auto loan interest deduction**|Taxpayers who claim the standard deduction or who itemize|-Up to $10,000 of interest deductible on an auto loan for a new U.S.-assembled car-Phases down for single taxpayers making $100,000+ (married filing jointly $200,000+)|
+|* Modified by OBBB.  <br>** New from OBBB.|   |     |
+
+Source: [2025 Federal Income Tax Brackets and Other 2025 Tax Rules](https://bipartisanpolicy.org/explainer/2025-federal-income-tax-brackets-and-other-2025-tax-rules/) Bipartisan Policy Center, Sep. 4, 2025.
+
+### Table 8. 2025 Long-Term Capital Gains Tax Brackets
+
+|Tax Rate|Income Range, Single|Income Range, Head of Household|Income Range, Married Filing Jointly & Surviving Spouses|
+|---|---|---|---|
+|0%|$0–$48,350|$0–$64,750|$0–$96,700|
+|15%|$48,351–$533,400|$64,751–$566,700|$96,701–$600,050|
+|20%|$533,401+|$566,701+|$600,051+|
+
+
+### IRMAA Thresholds and Surcharges for 2025
+From CMS / SSA / Kiplinger:
+
+- **Threshold for IRMAA in 2025 (MFJ)**: MAGI > $212,000. [medicareresources.org](https://www.medicareresources.org/medicare-eligibility-and-enrollment/what-is-the-income-related-monthly-adjusted-amount-irmaa/?utm_source=chatgpt.com)
+    
+- **Monthly surcharges (per person) for 2025** for MFJ (Part B + Part D), based on 2023 MAGI: [Medicare](https://www.medicare.gov/publications/11579-medicare-costs.pdf?utm_source=chatgpt.com)
+  - Note: In 2025, the standard Part B premium (for MFJ MAGI < 212,000) is $285/month/person. Below are the surcharges.
+
+|MFJ MAGI (2023)|Part B IRMAA|Part D IRMAA|Total IRMAA / month / person|
+|---|---|---|---|
+|≤ 212,000|$0|$0|$0|
+|212,001–266,000|$74|$13.70|$87.70|
+|266,001–334,000|$185|$35.30|$220.30|
+|334,001–400,000|$295.90|$57.00|$352.90|
+|400,001–750,000|$406.90|$78.60|$485.50|
+|≥ 750,001|$443.90|$85.80|$529.70|
+
+
+
+### MAGI Definitions: NIIT vs IRMAA
+
+|Purpose|Formula (Starting from AGI)|What’s Added Back?|Source|
+|---|---|---|---|
+|**NIIT** (Net Investment Income Tax)|**AGI + (foreign earned income exclusions & associated deductions)**|✔ Foreign earned income (Form 2555), housing exclusions, etc.|IRS §1411 regulations|
+|**IRMAA** (Medicare Part B & D surcharges)|**AGI + tax-exempt interest**|✔ Tax-exempt municipal bond interest (Form 1040, line 2a)|SSA / CMS IRMAA rule|
+
+---
+
+### Key Distinctions:
+
+|Income Type|Included in AGI?|Included in IRMAA MAGI?|Included in NIIT MAGI?|
+|---|---|---|---|
+|Roth conversion|✔|✔|✔|
+|Social Security (taxable portion)|✔|✔|✔|
+|Social Security **non-taxable portion**|✖|✖|✖|
+|Tax-exempt municipal bond interest|✖|✔|✖|
+|Foreign earned income excluded (Form 2555)|✖|✖|✔|
+|Capital gains|✔|✔|✔|
+
+---
+
+```{r defFn_tax_functions}
+# Helper to validate filing status ------------------------------
+normalize_filing_status <- function(x) {
+  x <- trimws(toupper(x))
+  valid_filing_status <- c("MFJ", "SINGLE", "MFS", "HOH")
+  bad <- setdiff(unique(x), valid_filing_status)
+  if (length(bad)) {
+    stop(
+      "Unsupported filing_status value(s) found in normalize_filing_status: ",
+      paste(bad, collapse = ", "))
+  }
+  x
+}
+
+# Taxable Social Security (Pub. 915 approximation) ------------------
+taxable_ss <- function(ss_benefits,
+                       other_income,
+                       filing_status) {
+  if (ss_benefits <= 0) {
+    return(0)
+  }
+
+  provisional <- other_income + 0.5 * ss_benefits
+
+  if (filing_status == "MFJ") {
+    base1 <- 32000
+    base2 <- 44000
+  } else if (filing_status == "SINGLE") {
+    base1 <- 25000
+    base2 <- 34000
+  }
+
+  if (provisional <= base1) {
+    return(0)
+  } else if (provisional <= base2) {
+    return(min(0.5 * (provisional - base1), 0.5 * ss_benefits))
+  } else {
+    part1 <- 0.85 * (provisional - base2)
+    part2 <- min(0.5 * ss_benefits, 0.5 * (base2 - base1))
+    taxable <- min(part1 + part2, 0.85 * ss_benefits)
+    return(taxable)
+  }
+}
+
+# Progressive tax calculator ----------------------------------------
+progressive_tax <- function(taxable_income, brackets_df) {
+  if (taxable_income <= 0) {
+    return(0)
+  }
+
+  tax <- 0
+  for (i in seq_len(nrow(brackets_df))) {
+    lower <- brackets_df$lower[i]
+    upper <- brackets_df$upper[i]
+    rate <- brackets_df$rate[i]
+    if (taxable_income > lower) {
+      taxed <- min(taxable_income, upper) - lower + 1
+      taxed <- max(0, taxed)
+      tax <- tax + taxed * rate
+    }
+  }
+  tax
+}
+
+federal_ordinary_tax_2025 <- function(ordinary_income, filing_status) {
+  if (ordinary_income <= 0) {
+    return(0)
+  }
+  brackets <- federal_brackets_2025[[filing_status]]
+  progressive_tax(ordinary_income, brackets)
+}
+
+# LTCG tax with stacking (simplified) -------------------------------
+ltcg_tax_2025 <- function(total_taxable_income, ltcg_amt, filing_status) {
+  if (ltcg_amt <= 0) {
+    return(0)
+  }
+  brackets <- ltcg_brackets_2025[[filing_status]]
+  ordinary_income <- max(0, total_taxable_income - ltcg_amt)
+
+  remaining <- ltcg_amt
+  tax <- 0
+
+  for (i in seq_len(nrow(brackets))) {
+    lower <- brackets$lower[i]
+    upper <- brackets$upper[i]
+    rate <- brackets$rate[i]
+
+    capacity <- max(0, upper - max(lower, ordinary_income) + 1)
+    if (ordinary_income >= upper) capacity <- 0
+
+    if (remaining > 0 && capacity > 0) {
+      taxed_here <- min(remaining, capacity)
+      tax <- tax + taxed_here * rate
+      remaining <- remaining - taxed_here
+    }
+  }
+  tax
+}
+
+# Charitable deduction caps (60% cash, 30% stock) -------------------
+charitable_deduction <- function(agi, cash_gift, stock_gift) {
+  ded_cash <- min(cash_gift, 0.60 * agi)
+  ded_stock <- min(stock_gift, 0.30 * agi)
+  list(
+    ded_cash  = ded_cash,
+    ded_stock = ded_stock,
+    total     = ded_cash + ded_stock
+  )
+}
+
+# Virginia tax (approximate brackets) -------------------------------
+va_tax <- function(va_base_income) {
+  
+  va_taxable <- max(0, va_base_income - va_standard_deduction(filing_status))
+
+  if (va_taxable <= 0) {
+    return(0)
+  }
+  tax <- 0
+  remaining <- va_taxable
+
+  tier <- min(remaining, 3000)
+  tax <- tax + tier * 0.02
+  remaining <- remaining - tier
+  if (remaining <= 0) {
+    return(tax)
+  }
+
+  tier <- min(remaining, 2000)
+  tax <- tax + tier * 0.03
+  remaining <- remaining - tier
+  if (remaining <= 0) {
+    return(tax)
+  }
+
+  tier <- min(remaining, 12000)
+  tax <- tax + tier * 0.05
+  remaining <- remaining - tier
+  if (remaining <= 0) {
+    return(tax)
+  }
+
+  tax + remaining * 0.0575
+}
+
+# NIIT ---------------------------------------------------------------
+niit_2025 <- function(magi, investment_income, filing_status) {
+  thr <- niit_threshold(filing_status)
+  if (magi <= thr || investment_income <= 0) {
+    return(0)
+  }
+  0.038 * min(investment_income, magi - thr)
+}
+```
+
+### Define IRMAA Thresholds, and Compute IRMAA cliffs for given baseline MAGI
+
+- 2025 IRMAA Thresholds known (for 2023 tax year MAGI).
+- To plan effectively, you’ll need to estimate future IRMAA thresholds. The simplest approach is to use the current year’s brackets. A slightly more nuanced method is to project them using a modest inflation adjustment, such as 2% or 3%.
+
+```{r defFn_irmaa_functions}
+# 2025 IRMAA table for MFJ, per-person *annual* surcharge (Part B + D)
+# MAGI ranges are 2023 tax year MAGI, used for 2025 Medicare premiums.
+# Annual surcharge per person = 12 * monthly total.
+irmaa_table_mfj_2025 <- tibble::tribble(
+  ~lower_magi, ~upper_magi, ~annual_surcharge_per_person,
+  -Inf,        212000,      0,                     #Tier 0: 0
+  212000,      266000,      12 * (74   + 13.70),   # 87.70/month, Part B + Part D
+  266000,      334000,      12 * (185  + 35.30),   # 220.30/month
+  334000,      400000,      12 * (295.90 + 57.00), # 352.90/month
+  400000,      750000,      12 * (406.90 + 78.60), # 485.50/month
+  750000,      Inf,         12 * (443.90 + 85.80)  # 529.70/month
+)
+
+irmaa_annual <- function(magi,
+                         filing_status,
+                         n_beneficiaries = 2) {
+  if (filing_status != "MFJ") {
+    # You can extend this for SINGLE if you like; for now, just return 0.
+    return(0)
+  }
+
+  row <- irmaa_table_mfj_2025[
+    magi > irmaa_table_mfj_2025$lower_magi &
+      magi <= irmaa_table_mfj_2025$upper_magi,
+  ]
+
+  if (nrow(row) == 0) return(0)
+
+  # Assume n_beneficiaries (usually 2 for MFJ) are on Medicare
+  # annual surcharges = 12 × (Part B + Part D monthly IRMAA) × number of beneficiaries.
+  n_beneficiaries * row$annual_surcharge_per_person
+}
+
+# Compute IRMAA cliffs for given baseline MAGI
+# This uses but takes baseline_magi and max_conversion as arguments, so it’s easy to test and reuse:
+#' Title
+#'
+#' @param baseline_magi Modified Adjusted Gross Income
+#' @param max_conversion Maximum Roth conversion amount to consider
+#' @param irmaa_table IRMAA table to use (default: irmaa_table_mfj_2025)
+#'
+#' @returns tibble with IRMAA cliffs within conversion range
+#' @export
+#'
+#' @examples
+compute_irmaa_cliffs <- function(baseline_magi,
+                                 max_conversion,
+                                 irmaa_table = irmaa_table_mfj_2025) {
+  # Only consider tiers above baseline MAGI
+  # Returns a tibble with:
+  # - lower_magi: lower MAGI threshold of the tier
+  # - conv_at_lower: conversion amount needed to reach that tier
+  # - conv_k: that conversion amount in thousands of dollars
+  irmaa_table %>%
+    dplyr::filter(lower_magi > baseline_magi) %>%
+    dplyr::mutate(
+      conv_at_lower = lower_magi - baseline_magi
+    ) %>%
+    dplyr::filter(conv_at_lower > 0,
+                  conv_at_lower <= max_conversion) %>%
+    dplyr::mutate(conv_k = conv_at_lower / 1000)
+}
+```
+
+```{r defFn_calc_senior_bonus}
+# Senior bonus deduction from OBBB: $6,000 per 65+ (2025–2028)
+# Technically it phases out at higher MAGI (75k single / 150k MFJ), but we
+# can start with a simplified "full or zero" rule.
+
+calc_senior_bonus <- function(agi, filing_status, age_primary, age_spouse) {
+  n_65 <- 0L
+  if (!is.na(age_primary) && age_primary >= 65) n_65 <- n_65 + 1L
+  if (filing_status == "MFJ" &&
+      !is.na(age_spouse) &&
+      age_spouse >= 65) n_65 <- n_65 + 1L
+
+  if (n_65 == 0) return(0)
+
+  # Phaseout thresholds – simplified (full bonus below threshold, zero above)
+  thr <- dplyr::case_match(
+    filing_status,
+    "MFJ"    ~ 150000,
+    "SINGLE" ~ 75000,
+    "MFS"    ~ 75000,
+    "HOH"    ~ 75000,
+    .default = Inf
+  )
+
+  if (agi > thr) return(0)  # crude phaseout model
+
+  6000 * n_65
+}
+```
+
+---
+
+## 3. Scenario Engine
+
+```{r defFn_scenario_tax}
+library(dplyr)
+library(purrr)
+library(tidyr)
+library(tibble)
+
+
+#' Title scenario_tax
+#'
+#' @param wages 
+#' @param pensions 
+#' @param ira_distrib 
+#' @param roth_conversion 
+#' @param other_income 
+#' @param ltcg 
+#' @param ss_benefits 
+#' @param salt_paid 
+#' @param mortgage_int 
+#' @param other_itemized 
+#' @param cash_charity 
+#' @param stock_charity 
+#' @param filing_status 
+#' @param age_primary 
+#' @param age_spouse 
+#'
+#' @returns tibble with tax results
+#' @export
+#'
+#' @examples
+scenario_tax <- function(
+  wages, pensions, ira_distrib, roth_conversion,
+  other_income, ltcg, ss_benefits,
+  tax_exempt_interest,
+  salt_paid, mortgage_int, other_itemized,
+  cash_charity, stock_charity,
+  filing_status, age_primary, age_spouse
+) {
+  # 1. non-SS income
+  non_ss_income <- wages + pensions + ira_distrib +
+    roth_conversion + other_income + ltcg
+
+  # 2. taxable SS
+  ss_taxable <- taxable_ss(ss_benefits, non_ss_income, filing_status)
+
+  # 3. AGI
+  agi <- non_ss_income + ss_taxable
+  
+  # 3a. senior bonus deduction (OBBB) – applies regardless of standard vs itemized
+  senior_bonus <- calc_senior_bonus(agi, filing_status, age_primary, age_spouse)
+  
+  # 4. Charitable deductions and itemized (pre-bonus)
+  charity <- charitable_deduction(agi, cash_charity, stock_charity)
+  itemized_pre_bonus <- salt_paid + mortgage_int + other_itemized + charity$total
+  
+  # 5. Standard deduction (without senior bonus)
+  std_ded <- standard_deduction_2025(filing_status, age_primary, age_spouse)
+  
+  # 6. Choose std vs itemized, then add senior bonus on top of the chosen path
+  if (itemized_pre_bonus > std_ded) {
+    deduction_type <- "Itemized"
+    deduction_used <- itemized_pre_bonus
+  } else {
+    deduction_type <- "Standard"
+    deduction_used <- std_ded
+  }
+  deduction_used <- deduction_used + senior_bonus
+
+  # 7. taxable income
+  taxable_income   <- max(0, agi - deduction_used)
+  taxable_ordinary <- max(0, taxable_income - ltcg)
+
+  fed_ordinary_tax <- federal_ordinary_tax_2025(taxable_ordinary, filing_status)
+  fed_ltcg_tax     <- ltcg_tax_2025(taxable_income, ltcg, filing_status)
+  fed_income_tax   <- fed_ordinary_tax + fed_ltcg_tax
+
+  # For IRMAA purposes, MAGI equals your AGI plus any tax-exempt interest, which is reported on line 2a of Form 1040. 
+  magi_irmaa <- agi + tax_exempt_interest
+
+  # For NIIT purposes, MAGI: AGI plus foreign income exclusions'
+  foreign_income_exclusions <- 0  # placeholder; usually zero unless you model it
+  magi_niit <- agi + foreign_income_exclusions
+
+
+  niit_tax  <- niit_2025(magi_niit, ltcg, filing_status)
+  
+  # Virginia does NOT tax Social Security, so remove ss_taxable from the base
+  va_base_income <- agi - ss_taxable
+  va_income_tax <- va_tax(va_base_income)
+  # later: layer in the age-deduction / retirement subtraction,
+  # addin another parameter like va_retirement_subtraction and
+  # subtract it from va_base_income as well.
+
+  irmaa_cost <- irmaa_annual(magi_irmaa, filing_status, n_beneficiaries = 2)
+
+  total_tax_all <- fed_income_tax + niit_tax + va_income_tax + irmaa_cost
+
+  tibble(
+    agi              = agi,
+    magi             = magi_irmaa,
+    ss_taxable       = ss_taxable,
+    deduction_type   = deduction_type,
+    deduction_used   = deduction_used,
+    taxable_income   = taxable_income,
+    fed_income_tax   = fed_income_tax,
+    niit             = niit_tax,
+    va_income_tax    = va_income_tax,
+    irmaa_cost       = irmaa_cost,
+    total_tax_all    = total_tax_all,
+    roth_conversion  = roth_conversion,
+    charity_ded_total= charity$total
+  )
+}
+```
+
+```{r}
+#' Title run_conversion_sweep
+#'
+#' @param baseline_inputs list of baseline income and deduction inputs
+#' @param conv_seq sequence of roth conversion amounts to sweep over
+#' @param filing_status
+#' @param age_primary
+#' @param age_spouse 
+#'
+#' @returns list with:
+#'   - results: tibble with sweep results
+#'   - baseline_row: tibble with baseline (0 conversion) results
+#'   - irmaa_cliffs: tibble with IRMAA cliffs for this baseline
+#' @export
+#'
+#' @examples
+run_conversion_sweep <- function(baseline_inputs,
+                                 conv_seq,
+                                 filing_status,
+                                 age_primary,
+                                 age_spouse) {
+  # Build input grid
+  grid <- tibble::tibble(
+    roth_conversion = conv_seq
+  ) %>%
+    dplyr::mutate(
+      wages          = baseline_inputs$wages,
+      pensions       = baseline_inputs$pensions,
+      ira_distrib    = baseline_inputs$ira_distrib,
+      other_income   = baseline_inputs$other_income,
+      tax_exempt_interest = baseline_inputs$tax_exempt_interest,
+      ltcg           = baseline_inputs$ltcg,
+      ss_benefits    = baseline_inputs$ss_benefits,
+      salt_paid      = baseline_inputs$salt_paid,
+      mortgage_int   = baseline_inputs$mortgage_int,
+      other_itemized = baseline_inputs$other_itemized,
+      cash_charity   = baseline_inputs$cash_charity,
+      stock_charity  = baseline_inputs$stock_charity,
+      filing_status  = filing_status,
+      age_primary    = age_primary,
+      age_spouse     = age_spouse
+    )
+
+  # Run scenario_tax for each row
+  sweep_results <- grid %>%
+    dplyr::rowwise() %>%
+    dplyr::mutate(
+      calc = list(
+        scenario_tax(
+          wages, pensions, ira_distrib, roth_conversion,
+          other_income, ltcg, ss_benefits,
+          tax_exempt_interest,
+          salt_paid, mortgage_int, other_itemized,
+          cash_charity, stock_charity,
+          filing_status, age_primary, age_spouse
+        )
+      )
+    ) %>%
+    dplyr::ungroup() %>%
+    # IMPORTANT: drop the outer columns and keep only the nested tibble
+    dplyr::select(calc) %>%
+    # dplyr::select(roth_conversion, calc) %>%
+    tidyr::unnest(calc)
+    # Or keep all and eliminate name clashes:
+    # tidyr::unnest(calc, names_sep = "_calc")
+
+  # Identify baseline (0 conversion) row
+  baseline_row <- sweep_results %>%
+    dplyr::filter(roth_conversion == 0) %>%
+    dplyr::slice(1)
+
+  baseline_total_tax <- baseline_row$total_tax_all
+  baseline_magi      <- baseline_row$magi
+
+  # Effective tax on the conversion
+  sweep_results <- sweep_results %>%
+    dplyr::mutate(
+      incremental_tax_vs_baseline = total_tax_all - baseline_total_tax,
+      eff_rate_on_conversion = dplyr::if_else(
+        roth_conversion > 0,
+        incremental_tax_vs_baseline / roth_conversion,
+        NA_real_
+      ),
+      eff_inc_tax_rate_on_conversion = if_else(
+        roth_conversion > 0,
+        (incremental_tax_vs_baseline - irmaa_cost) / roth_conversion,
+        NA_real_
+      )
+    )
+
+  # Compute IRMAA cliffs for this baseline
+  max_conv <- max(sweep_results$roth_conversion, na.rm = TRUE)
+  irmaa_cliffs <- compute_irmaa_cliffs(
+    baseline_magi = baseline_magi,
+    max_conversion = max_conv,
+    irmaa_table = irmaa_table_mfj_2025
+  )
+
+  list(
+    results      = sweep_results,
+    baseline_row = baseline_row,
+    irmaa_cliffs = irmaa_cliffs
+  )
+}
+```
+
+#### Plot helpers (also functional)
+
+Two helpers: one for the effective tax curve + IRMAA lines, one for total tax vs IRMAA.
+
+```{r defFn_plotting}
+library(ggplot2)
+plot_eff_rate_with_irmaa <- function(sweep_obj) {
+  df   <- sweep_obj$results
+  cliff <- sweep_obj$irmaa_cliffs
+
+  plot_data <- df %>%
+    dplyr::filter(roth_conversion > 0)
+
+  gg <- ggplot2::ggplot(plot_data,
+                        ggplot2::aes(x = roth_conversion / 1000,
+                                     y = eff_rate_on_conversion)) +
+    ggplot2::geom_line() +
+    ggplot2::labs(
+      x = "Roth conversion (thousands of $)",
+      y = "Effective tax rate on conversion",
+      title = "Effective tax rate vs Roth conversion",
+      subtitle = "Includes Federal + VA + NIIT + IRMAA costs"
+    ) +
+    ggplot2::scale_y_continuous(
+      labels = scales::percent_format(accuracy = 1)
+    )
+
+  if (nrow(cliff) > 0) {
+    max_y <- max(plot_data$eff_rate_on_conversion, na.rm = TRUE)
+    gg <- gg +
+      # add vertical lines and labels for IRMAA cliffs
+      ggplot2::geom_vline(
+        data = cliff,
+        ggplot2::aes(xintercept = conv_k),
+        linetype = "dashed",
+        alpha = 0.5
+      ) +
+      # label the IRMAA cliffs
+      ggplot2::geom_text(
+        data = cliff,
+        ggplot2::aes(
+          x = conv_k,
+          y = max_y,
+          label = paste0("IRMAA at ~", round(conv_k), "k")
+        ),
+        angle = 90,
+        vjust = -0.2,
+        hjust = 0,
+        size = 3
+      ) +
+      # add vertical lines and labels for Federal tax brackets
+      
+      ggplot2::coord_cartesian(clip = "off")
+  }
+
+  gg
+}
+
+plot_total_tax_and_irmaa <- function(sweep_obj) {
+  df   <- sweep_obj$results
+  cliff <- sweep_obj$irmaa_cliffs
+
+  plot_data <- df %>%
+    dplyr::filter(roth_conversion >= 0)
+
+  gg <- ggplot2::ggplot(plot_data,
+                        ggplot2::aes(x = roth_conversion / 1000)) +
+    ggplot2::geom_line(
+      ggplot2::aes(y = total_tax_all),
+      linewidth = 0.6
+    ) +
+    ggplot2::geom_line(
+      ggplot2::aes(y = irmaa_cost),
+      linewidth = 0.6,
+      linetype = "dotted"
+    ) +
+    ggplot2::labs(
+      x = "Roth conversion (thousands of $)",
+      y = "Dollars per year",
+      title = "Total tax and IRMAA vs Roth conversion",
+      subtitle = "Solid: total tax; dotted: IRMAA only"
+    )
+
+  if (nrow(cliff) > 0) {
+    gg <- gg +
+      ggplot2::geom_vline(
+        data = cliff,
+        ggplot2::aes(xintercept = conv_k),
+        linetype = "dashed",
+        alpha = 0.5
+      )
+  }
+
+  gg
+}
+```
+
+---
+
+## 4. Define and Compare Scenarios
+
+```{r define_and_run_scenarios}
+# Define scenarios as a tibble -----------------------------------------------
+baseline_inputs <- list(
+  wages          = 0,
+  pensions       = 92599,
+  ira_distrib    = 0, # excluding Roth conversion, pre-RMD
+  roth_conversion = 0,
+  other_income   = 0,
+  ltcg           = 0,
+  ss_benefits    = 47192 + 27896,
+  tax_exempt_interest = 0,
+  salt_paid      = 12000 + 4000,
+  mortgage_int   = 10000,
+  other_itemized = 0,
+  cash_charity   = 5000,
+  stock_charity  = 0
+)
+
+scenarios <- tribble(
+  ~Scenario,     ~wages, ~pensions, ~ira_distrib, ~roth_conversion,
+  ~other_income, ~ltcg,  ~ss_benefits, ~tax_exempt_interest,
+  ~salt_paid, ~mortgage_int,
+  ~other_itemized, ~cash_charity, ~stock_charity,
+
+  "Baseline",      0, 0, 0, 0,
+                    0, 0, 0, 0, 0, 0,
+                    0, 0, 0,
+
+  "Roth Only",     0, 0, 0, 100000,
+                    0, 0, 0, 0, 0, 0,
+                    0, 0, 0,
+
+  "Roth + DAF",    0, 0, 0, 100000,
+                    0, 0, 0, 0, 0, 0,
+                    0, 0, 70000
+)
+
+scenarios$wages = baseline_inputs$wages
+scenarios$pensions = baseline_inputs$pensions
+scenarios$ss_benefits = baseline_inputs$ss_benefits
+scenarios$tax_exempt_interest = baseline_inputs$tax_exempt_interest
+scenarios$salt_paid = baseline_inputs$salt_paid
+scenarios$mortgage_int = baseline_inputs$mortgage_int
+scenarios$cash_charity = baseline_inputs$cash_charity
+
+# Add context columns (same for all scenarios for now)
+scenarios <- scenarios %>%
+  mutate(
+    filing_status = !!filing_status,
+    age_primary   = !!age_primary,
+    age_spouse    = !!age_spouse
+  )
+
+# Normalize data types ---------------------------------------------------
+scenarios <- scenarios %>%
+  mutate(
+    filing_status = normalize_filing_status(filing_status),
+    age_primary   = as.numeric(age_primary),
+    age_spouse    = as.numeric(age_spouse)
+  )
+
+# Apply function `scenario_tax` to each scenario, i.e. each row of df scenarios
+
+
+# Alternative approach to the loop belos
+#. purrr::pmap_dbl(scenarios %>% select(-Scenario), scenario_tax)
+
+# Run the tax engine rowwise and unnest the results --------------------------
+
+results <- scenarios %>%
+  rowwise() %>%
+  mutate(
+    calc = list(
+      scenario_tax(
+        wages, pensions, ira_distrib, roth_conversion,
+        other_income, ltcg, ss_benefits,
+        tax_exempt_interest,
+        salt_paid, mortgage_int, other_itemized,
+        cash_charity, stock_charity,
+        filing_status, age_primary, age_spouse
+      )
+    )
+  ) %>%
+  ungroup() %>%
+  # keep only Scenario + the calculated columns to avoid name clashes
+  select(Scenario, calc) %>%
+  unnest(calc)
+
+# Compute incremental tax vs baseline and effective rate ----------------------
+
+baseline_total <- results %>%
+  filter(Scenario == "Baseline") %>%
+  pull(total_tax_all)
+
+results <- results %>%
+  mutate(
+    incremental_tax_vs_baseline = total_tax_all - baseline_total,
+    eff_inc_tax_rate_on_conversion = if_else(
+      roth_conversion > 0,
+      (incremental_tax_vs_baseline - irmaa_cost) / roth_conversion,
+      NA_real_
+    ),
+    eff_rate_on_conversion = if_else(
+      roth_conversion > 0,
+      incremental_tax_vs_baseline / roth_conversion,
+      NA_real_
+    )
+  )
+
+# Display a clean summary table ----------------------------------------------
+
+results %>%
+  select(
+    Scenario, agi, taxable_income, deduction_type,
+    fed_income_tax, va_income_tax, niit, irmaa_cost,
+    total_tax_all, incremental_tax_vs_baseline,
+    eff_rate_on_conversion, eff_inc_tax_rate_on_conversion, charity_ded_total
+  ) %>%
+  knitr::kable(
+    caption = "Tax Comparison: Baseline vs Roth Only vs Roth + DAF"
+  )
+```
+
+```{r conversion_sweep_and_plots}
+# Define sequence of conversion amounts to test
+conv_seq <- seq(0, 300000, by = 10000)
+
+# Run the sweep (functional, no reliance on global base_* variables)
+sweep_obj <- run_conversion_sweep(
+  baseline_inputs = baseline_inputs,
+  conv_seq        = conv_seq,
+  filing_status   = "MFJ",
+  age_primary     = 67,
+  age_spouse      = 67
+)
+
+# Show first few rows of result table
+knitr::kable(
+  sweep_obj$results %>%
+    dplyr::select(
+      roth_conversion,
+      agi,
+      magi,
+      taxable_income,
+      fed_income_tax,
+      va_income_tax,
+      niit,
+      irmaa_cost,
+      total_tax_all,
+      incremental_tax_vs_baseline,
+      eff_rate_on_conversion
+    ) %>%
+    head(10),
+  caption = "Conversion sweep (first 10 rows)"
+)
+```
+
+
+```{r conversion_sweep_plot_eff_rate_with_irmaa}
+# Plots
+plot_eff_rate_with_irmaa(sweep_obj)
+```
+
+
+```{r conversion_sweep_plot_total_tax_and_irmaa}
+plot_total_tax_and_irmaa(sweep_obj)
+```
+
+#### Debugging Plot
+
+```{r}
+ggplot(sweep_obj$results,
+       aes(x = roth_conversion, y = magi)) +
+  geom_line() +
+  geom_hline(
+    data = irmaa_table_mfj_2025,
+    aes(yintercept = lower_magi),
+    linetype = "dashed",
+    alpha = 0.4
+  ) +
+  labs(title = "MAGI vs Roth conversion with IRMAA thresholds")
+
+```
+
+---
+
+```{r}
+## ---- tests_basic_sanity, echo=TRUE ----------------------------------
+
+unit_tests <- function() {
+  library(dplyr)
+  library(tibble)
+  
+  cat("== Basic sanity tests ==\n\n")
+  
+  # 1. IRMAA bands -------------------------------------------------------
+  
+  test_magi <- c(210000, 220000, 270000, 335000, 410000, 800000)
+  
+  irmaa_tests <- tibble(magi = test_magi) %>%
+    rowwise() %>%
+    mutate(
+      irmaa_one = irmaa_annual(magi, "MFJ", n_beneficiaries = 1),
+      irmaa_two = irmaa_annual(magi, "MFJ", n_beneficiaries = 2)
+    ) %>%
+    ungroup()
+  
+  cat("IRMAA test table (per couple vs MAGI):\n")
+  print(irmaa_tests)
+  
+  # You can plug these MAGI values into an online IRMAA calculator
+  # and verify that each magi falls in the expected tier, and that
+  # irmaa_two is approx 2 * (12 * (monthly Part B + D IRMAA)).
+  # https://boomerbenefits.com/irmaa-calculator/
+  
+  # 2. NIIT --------------------------------------------------------------
+  
+  niit_test <- tibble(
+    magi = c(240000, 260000),
+    inv_income = 50000
+  ) %>%
+    rowwise() %>%
+    mutate(
+      niit = niit_2025(magi, inv_income, "MFJ")
+    ) %>%
+    ungroup()
+  
+  # Expect: at 240k, NIIT=0; at 260k, NIIT = 3.8% * min(50k, 10k) = 380
+  cat("\nNIIT test table (MFJ):\n")
+  print(niit_test)
+  
+  
+  # 3. VA tax brackets ---------------------------------------------------
+  
+  va_tests <- tibble(
+    va_baseincome = c(17500, 20500, 22500, 27500, 47500)
+  ) %>%
+    rowwise() %>%
+    mutate(va_tax = va_tax(va_baseincome)) %>%
+    ungroup()
+  
+  cat("\nVirginia tax test table (no SS, pure taxable base):\n")
+  # For example, at 10k:
+  # 0–3k @2% = 60; 3–5k @3% = 60; 5–10k @5% = 250; total 370
+  # see e.g. https://smartasset.com/taxes/virginia-tax-calculator
+  # https://www.individual.tax.virginia.gov/tools/#/calculators/individualIncome
+  print(va_tests)
+  
+  
+  # 4. Taxable Social Security -------------------------------------------
+  
+  ss_tests <- tibble(
+    ss_benefits   = c(20000, 40000, 40000),
+    other_income  = c(0, 20000, 80000),
+    filing_status = "MFJ"
+  ) %>%
+    rowwise() %>%
+    mutate(
+      taxable_ss_amt = taxable_ss(ss_benefits, other_income, filing_status)
+    ) %>%
+    ungroup()
+  
+  cat("\nTaxable Social Security test table (MFJ):\n")
+  print(ss_tests)
+  # Sanity: taxable_ss_amt should be between 0 and 85% of ss_benefits,
+  # and should increase with other_income.
+}
+
+unit_tests()
+```
+
+---
+
+## Next Steps
+
+- [ ] Add test "chunk" with unit tests
+- [ ] Add sweep over DAF gift amounts, crossing with Roth conversion amounts.
+- [ ] Replace placeholder IRMAA surcharges with real CMS 2025 data.
+- Adjust SALT logic if needed.
+- Extend to multi-year conversion strategy with IRA depletion modeling.
