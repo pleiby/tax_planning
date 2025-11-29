@@ -5,6 +5,7 @@ output: html_document
 
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE, digits = 2)
+source(file.path("R", "tax_tables.R"))
 ```
 
 ## Overview
@@ -34,97 +35,8 @@ filing_status <- "MFJ"
 age_primary <- 70
 age_spouse <- 70
 
-# NIIT thresholds ---------------------------------------------------
-niit_threshold <- function(filing_status) {
-  fs <- normalize_filing_status(filing_status)
-
-  thr <- switch(
-    fs,
-    "MFJ"    = 250000,
-    "SINGLE" = 200000,
-    "MFS"    = 125000,
-    "HOH"    = 200000,
-    stop("Unsupported filing status in niit_threshold: ", fs)
-  )
-
-  thr
-}
-
-# Standard deduction 2025 (simplified, excludes age 65+ bonus) ------
-standard_deduction_2025 <- function(filing_status,
-                                    age_primary,
-                                    age_spouse = NA) {
-
-  fs <- normalize_filing_status(filing_status)
-
-  base <- switch(
-    fs,
-    "MFJ"    = 31500,
-    "SINGLE" = 15750,
-    "MFS"    = 15750,
-    "HOH"    = 23625,
-    stop("Unsupported filing status in standard_deduction_2025 (should be impossible): ", fs)
-  )
-
-  # Traditional 65+ add-on (approx 2025 values, *not* the 6k bonus)
-  add_per_65 <- switch(
-    fs,
-    "MFJ"    = 1600,
-    "SINGLE" = 2000,
-    "MFS"    = 1600,
-    "HOH"    = 2000,
-    0
-  )
-
-  n_65 <- 0L
-  if (!is.na(age_primary) && age_primary >= 65) n_65 <- n_65 + 1L
-  if (fs == "MFJ" &&
-      !is.na(age_spouse) &&
-      age_spouse >= 65) n_65 <- n_65 + 1L
-
-  base + n_65 * add_per_65
-}
-
-# Federal LTCG brackets 2025 ----------------------------------------
-# Source: see, e.g. https://www.bankrate.com/investing/long-term-capital-gains-tax/#what-is-a-capital-gains-tax
-ltcg_brackets_2025 <- list(
-  MFJ = data.frame(
-    lower = c(0, 96701, 600051),
-    upper = c(96700, 600050, Inf),
-    rate  = c(0.00, 0.15, 0.20)
-  ),
-  SINGLE = data.frame(
-    lower = c(0, 48351, 533401),
-    upper = c(48350, 533400, Inf),
-    rate  = c(0.00, 0.15, 0.20)
-  )
-)
-
-# Federal ordinary brackets 2025 ------------------------------------
-federal_brackets_2025 <- list(
-  MFJ = data.frame(
-    lower = c(0,     23851,  96951, 206701, 394601, 501051, 751601),
-    upper = c(23850, 96950, 206700, 394600, 501050, 751600, Inf),
-    rate  = c(0.10, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37)
-  ),
-  SINGLE = data.frame(
-    lower = c(0,     11926,  48476, 103351, 197301, 250526, 626351),
-    upper = c(11925, 48475, 103350, 197300, 250525, 626350, Inf),
-    rate  = c(0.10, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37)
-  )
-)
-
-# VA standard deduction 2025 (approx) --------------------------------
-# https://www.tax.virginia.gov/news/new-virginia-tax-laws-july-1-2025
-va_standard_deduction <- function(filing_status) {
-  if (filing_status == "MFJ") {
-    return(17500)
-  }
-  if (filing_status == "SINGLE") {
-    return(8750)
-  }
-  stop("Unsupported filing status: ", filing_status)
-}
+# Using parameterized helpers from tax_tables.R directly (no local wrappers).
+# All functions below will receive or pass through `tax_year` where needed.
 ```
 
 ---
@@ -262,60 +174,7 @@ taxable_ss <- function(ss_benefits,
 }
 
 # Progressive tax calculator ----------------------------------------
-progressive_tax <- function(taxable_income, brackets_df) {
-  if (taxable_income <= 0) {
-    return(0)
-  }
-
-  tax <- 0
-  for (i in seq_len(nrow(brackets_df))) {
-    lower <- brackets_df$lower[i]
-    upper <- brackets_df$upper[i]
-    rate <- brackets_df$rate[i]
-    if (taxable_income > lower) {
-      taxed <- min(taxable_income, upper) - lower + 1
-      taxed <- max(0, taxed)
-      tax <- tax + taxed * rate
-    }
-  }
-  tax
-}
-
-federal_ordinary_tax_2025 <- function(ordinary_income, filing_status) {
-  if (ordinary_income <= 0) {
-    return(0)
-  }
-  brackets <- federal_brackets_2025[[filing_status]]
-  progressive_tax(ordinary_income, brackets)
-}
-
-# LTCG tax with stacking (simplified) -------------------------------
-ltcg_tax_2025 <- function(total_taxable_income, ltcg_amt, filing_status) {
-  if (ltcg_amt <= 0) {
-    return(0)
-  }
-  brackets <- ltcg_brackets_2025[[filing_status]]
-  ordinary_income <- max(0, total_taxable_income - ltcg_amt)
-
-  remaining <- ltcg_amt
-  tax <- 0
-
-  for (i in seq_len(nrow(brackets))) {
-    lower <- brackets$lower[i]
-    upper <- brackets$upper[i]
-    rate <- brackets$rate[i]
-
-    capacity <- max(0, upper - max(lower, ordinary_income) + 1)
-    if (ordinary_income >= upper) capacity <- 0
-
-    if (remaining > 0 && capacity > 0) {
-      taxed_here <- min(remaining, capacity)
-      tax <- tax + taxed_here * rate
-      remaining <- remaining - taxed_here
-    }
-  }
-  tax
-}
+# (Removed local progressive_tax / federal_ordinary_tax_2025 / ltcg_tax_2025 wrappers; using tax_tables versions.)
 
 # Charitable deduction caps (60% cash, 30% stock) -------------------
 charitable_deduction <- function(agi, cash_gift, stock_gift) {
@@ -329,9 +188,8 @@ charitable_deduction <- function(agi, cash_gift, stock_gift) {
 }
 
 # Virginia tax (approximate brackets) -------------------------------
-va_tax <- function(va_base_income) {
-  
-  va_taxable <- max(0, va_base_income - va_standard_deduction(filing_status))
+va_tax <- function(va_base_income, filing_status, tax_year) {
+  va_taxable <- max(0, va_base_income - va_standard_deduction_for(tax_year, filing_status))
 
   if (va_taxable <= 0) {
     return(0)
@@ -364,8 +222,8 @@ va_tax <- function(va_base_income) {
 }
 
 # NIIT ---------------------------------------------------------------
-niit_2025 <- function(magi, investment_income, filing_status) {
-  thr <- niit_threshold(filing_status)
+niit_2025 <- function(magi, investment_income, filing_status, tax_year) {
+  thr <- niit_threshold_for(tax_year, filing_status)
   if (magi <= thr || investment_income <= 0) {
     return(0)
   }
@@ -512,7 +370,8 @@ scenario_tax <- function(
   tax_exempt_interest,
   salt_paid, mortgage_int, other_itemized,
   cash_charity, stock_charity,
-  filing_status, age_primary, age_spouse
+  filing_status, age_primary, age_spouse,
+  tax_year
 ) {
   # 1. non-SS income
   non_ss_income <- wages + pensions + ira_distrib +
@@ -532,7 +391,7 @@ scenario_tax <- function(
   itemized_pre_bonus <- salt_paid + mortgage_int + other_itemized + charity$total
   
   # 5. Standard deduction (without senior bonus)
-  std_ded <- standard_deduction_2025(filing_status, age_primary, age_spouse)
+  std_ded <- standard_deduction(tax_year, filing_status, age_primary, age_spouse)
   
   # 6. Choose std vs itemized, then add senior bonus on top of the chosen path
   if (itemized_pre_bonus > std_ded) {
@@ -548,8 +407,8 @@ scenario_tax <- function(
   taxable_income   <- max(0, agi - deduction_used)
   taxable_ordinary <- max(0, taxable_income - ltcg)
 
-  fed_ordinary_tax <- federal_ordinary_tax_2025(taxable_ordinary, filing_status)
-  fed_ltcg_tax     <- ltcg_tax_2025(taxable_income, ltcg, filing_status)
+  fed_ordinary_tax <- federal_ordinary_tax(tax_year, taxable_ordinary, filing_status)
+  fed_ltcg_tax     <- ltcg_tax(tax_year, taxable_income, ltcg, filing_status)
   fed_income_tax   <- fed_ordinary_tax + fed_ltcg_tax
 
   # For IRMAA purposes, MAGI equals your AGI plus any tax-exempt interest, which is reported on line 2a of Form 1040. 
@@ -560,11 +419,11 @@ scenario_tax <- function(
   magi_niit <- agi + foreign_income_exclusions
 
 
-  niit_tax  <- niit_2025(magi_niit, ltcg, filing_status)
+  niit_tax  <- niit_2025(magi_niit, ltcg, filing_status, tax_year)
   
   # Virginia does NOT tax Social Security, so remove ss_taxable from the base
   va_base_income <- agi - ss_taxable
-  va_income_tax <- va_tax(va_base_income)
+  va_income_tax <- va_tax(va_base_income, filing_status, tax_year)
   # later: layer in the age-deduction / retirement subtraction,
   # addin another parameter like va_retirement_subtraction and
   # subtract it from va_base_income as well.
@@ -611,7 +470,8 @@ run_conversion_sweep <- function(baseline_inputs,
                                  conv_seq,
                                  filing_status,
                                  age_primary,
-                                 age_spouse) {
+                                 age_spouse,
+                                 tax_year) {
   # Build input grid
   grid <- tibble::tibble(
     roth_conversion = conv_seq
@@ -645,7 +505,7 @@ run_conversion_sweep <- function(baseline_inputs,
           tax_exempt_interest,
           salt_paid, mortgage_int, other_itemized,
           cash_charity, stock_charity,
-          filing_status, age_primary, age_spouse
+          filing_status, age_primary, age_spouse, tax_year
         )
       )
     ) %>%
@@ -877,7 +737,7 @@ results <- scenarios %>%
         tax_exempt_interest,
         salt_paid, mortgage_int, other_itemized,
         cash_charity, stock_charity,
-        filing_status, age_primary, age_spouse
+        filing_status, age_primary, age_spouse, tax_year
       )
     )
   ) %>%
@@ -931,7 +791,8 @@ sweep_obj <- run_conversion_sweep(
   conv_seq        = conv_seq,
   filing_status   = "MFJ",
   age_primary     = 67,
-  age_spouse      = 67
+    age_spouse      = 67,
+  tax_year      = tax_year
 )
 
 # Show first few rows of result table
@@ -1021,7 +882,7 @@ unit_tests <- function() {
   ) %>%
     rowwise() %>%
     mutate(
-      niit = niit_2025(magi, inv_income, "MFJ")
+      niit = niit_2025(magi, inv_income, "MFJ", tax_year)
     ) %>%
     ungroup()
   
@@ -1036,7 +897,7 @@ unit_tests <- function() {
     va_baseincome = c(17500, 20500, 22500, 27500, 47500)
   ) %>%
     rowwise() %>%
-    mutate(va_tax = va_tax(va_baseincome)) %>%
+    mutate(va_tax = va_tax(va_baseincome, "MFJ", tax_year)) %>%
     ungroup()
   
   cat("\nVirginia tax test table (no SS, pure taxable base):\n")

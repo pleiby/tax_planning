@@ -80,6 +80,58 @@ In `test_harness.R`:
 
 ---
 
+### 🧮 Implementation Review (2025-11-29)
+
+#### What’s Implemented
+
+- Federal ordinary tax via 2025 bracket tables (`federal_brackets_2025`) and `progressive_tax` integrated in scenario engine.
+- Long-term capital gains stacking logic (`ltcg_tax_2025`).
+- NIIT calculation with filing-status thresholds (`niit_2025`).
+- Virginia bracket logic excluding Social Security from base (`va_tax`).
+- Social Security taxable portion (Pub 915 style) via `taxable_ss`.
+- Standard vs itemized deduction selection including age add-on; senior bonus applied post selection.
+- Charitable deduction cap logic (60% cash / 30% stock) via `charitable_deduction`.
+- IRMAA MAGI tracking (`magi_irmaa`) and surcharge lookup (`irmaa_annual`, `compute_irmaa_cliffs`).
+- NIIT MAGI tracking placeholder (`magi_niit`).
+- Conversion sweep (`run_conversion_sweep`) computing incremental/effective marginal rates.
+- Visualization of effective tax rate and total tax vs IRMAA (`plot_eff_rate_with_irmaa`, `plot_total_tax_and_irmaa`).
+- Embedded sanity test chunk (`unit_tests`) covering IRMAA tiers, NIIT threshold, VA brackets, SS taxation.
+
+#### Partial / Simplified
+
+- Senior bonus deduction phase-out: crude full-or-zero rule (no gradual taper).
+- IRMAA table MFJ-only; SINGLE not implemented; data needs CMS verification.
+- NIIT MAGI foreign exclusion hard-coded to zero.
+- Virginia retirement subtraction / age-specific adjustments not modeled.
+- Filing-status support uneven (IRMAA MFJ-only logic).
+- DAF modeling limited to single gift scenario (no sweep grid).
+
+#### Missing vs Planned Next Steps
+
+- Year parameterization (currently hard-coded 2025 values).
+- RMD modeling & IRA depletion dynamics.
+- Multi-year Roth growth + depletion loop.
+- DAF gifting sweep (2D grid: conversion x gift).
+- Verified CMS IRMAA data + inflation projection utility.
+- Tax-exempt interest sensitivity sweep (vectorized runs).
+- Externalized automated tests (`testthat`) instead of Rmd chunk.
+- SALT deduction phase-out / OBBB logic (simple input only now).
+
+#### Targeted Next Steps
+
+1. Abstract tax-year tables (`R/tax_tables.R` + `get_tax_tables(year)`).
+2. Generalize deduction/bracket functions to accept `tax_year`.
+3. Replace IRMAA tables with CMS Part B & D surcharges (MFJ + SINGLE) + projection helper.
+4. Implement DAF gift sweep: `run_daf_conversion_grid()` with heatmap/contour plotting.
+5. Add RMD + multiyear engine (Uniform Lifetime Table + balance evolution).
+6. Vectorize tax-exempt interest to show IRMAA threshold movement.
+7. Refine senior bonus phase-out (progressive reduction model).
+8. Move tests to structured `testthat` harness; CI-ready.
+9. Encode OBBB SALT cap & phase-down logic.
+10. Add roxygen docs for all exported functions; optional pkgdown site.
+
+---
+
 ### 🔗 Sources to include later
 
 |Type|Source|
@@ -88,4 +140,4 @@ In `test_harness.R`:
 |2024–2025 Federal tax brackets|IRS Rev. Proc. 23-34|
 |VA state tax rules|Virginia Dept. of Taxation|
 |Social Security taxation|IRS Pub 915|
-|NIIT rules|
+|NIIT rules|IRS §1411 regulations|
