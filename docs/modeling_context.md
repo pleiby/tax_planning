@@ -141,3 +141,7 @@ In `test_harness.R`:
 |VA state tax rules|Virginia Dept. of Taxation|
 |Social Security taxation|IRS Pub 915|
 |NIIT rules|IRS §1411 regulations|
+
+---
+
+Testing and usage instructions: see the project `README.md`.
