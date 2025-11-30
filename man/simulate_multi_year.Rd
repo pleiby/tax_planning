@@ -20,6 +20,8 @@ simulate_multi_year(
   asset_expected_returns = NULL,
   trad_asset_mix = NULL,
   roth_asset_mix = NULL,
+  trad_mix_schedule = NULL,
+  roth_mix_schedule = NULL,
   inflation_rate = NULL,
   fee_rate = NULL
 )
@@ -51,9 +53,13 @@ simulate_multi_year(
 
 \item{asset_expected_returns}{Optional named numeric vector of expected annual nominal returns (e.g. c(stocks=0.07, bonds=0.03)).}
 
-\item{trad_asset_mix}{Optional named numeric vector of weights summing to 1 for traditional IRA asset allocation (names must match asset_expected_returns).}
+\item{trad_asset_mix}{Optional named numeric vector of weights summing to 1 for traditional IRA asset allocation (names must match asset_expected_returns). Static mix.}
 
-\item{roth_asset_mix}{Optional named numeric vector of weights summing to 1 for Roth IRA asset allocation.}
+\item{roth_asset_mix}{Optional named numeric vector of weights summing to 1 for Roth IRA asset allocation. Static mix.}
+
+\item{trad_mix_schedule}{Optional list of year-indexed mixes (glide path) for traditional IRA; each element is a named weight vector summing to 1.}
+
+\item{roth_mix_schedule}{Optional list of year-indexed mixes (glide path) for Roth IRA; each element is a named weight vector summing to 1.}
 
 \item{inflation_rate}{Optional annual inflation rate; if supplied, expected returns are converted to real by subtracting this value.}
 

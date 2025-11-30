@@ -8,6 +8,11 @@
 #' @return Life expectancy factor; RMD = prior_year_end_balance / factor
 compute_rmd_factor <- function(age) {
   # Subset of table for ages 73-90; extend as needed
+  # Financial note: RMD (Required Minimum Distribution) is computed as
+  # prior_year_end_balance divided by a life expectancy factor.
+  # Using IRS Uniform Lifetime Table here (simplified), which approximates
+  # distribution pace for account owners. This is a planning approximation,
+  # not advice; refer to official IRS tables for exact values.
   factors <- c(
     '73'=26.5,'74'=25.5,'75'=24.7,'76'=23.8,'77'=22.9,'78'=22.0,'79'=21.1,'80'=20.2,
     '81'=19.4,'82'=18.5,'83'=17.7,'84'=16.8,'85'=16.0,'86'=15.2,'87'=14.4,'88'=13.7,
@@ -40,8 +45,10 @@ compute_rmd_factor <- function(age) {
 #' @param growth_roth Annual growth rate for Roth IRA after conversion.
 #' @param rmd_age Age at which RMDs begin (current law 73).
 #' @param asset_expected_returns Optional named numeric vector of expected annual nominal returns (e.g. c(stocks=0.07, bonds=0.03)).
-#' @param trad_asset_mix Optional named numeric vector of weights summing to 1 for traditional IRA asset allocation (names must match asset_expected_returns).
-#' @param roth_asset_mix Optional named numeric vector of weights summing to 1 for Roth IRA asset allocation.
+#' @param trad_asset_mix Optional named numeric vector of weights summing to 1 for traditional IRA asset allocation (names must match asset_expected_returns). Static mix.
+#' @param roth_asset_mix Optional named numeric vector of weights summing to 1 for Roth IRA asset allocation. Static mix.
+#' @param trad_mix_schedule Optional list of year-indexed mixes (glide path) for traditional IRA; each element is a named weight vector summing to 1.
+#' @param roth_mix_schedule Optional list of year-indexed mixes (glide path) for Roth IRA; each element is a named weight vector summing to 1.
 #' @param inflation_rate Optional annual inflation rate; if supplied, expected returns are converted to real by subtracting this value.
 #' @param fee_rate Optional annual fee drag applied equally to both accounts after inflation adjustment.
 #' @return Tibble with per-year balances, distributions, and tax metrics.
@@ -83,6 +90,8 @@ simulate_multi_year <- function(baseline_inputs,
                                 asset_expected_returns = NULL,
                                 trad_asset_mix = NULL,
                                 roth_asset_mix = NULL,
+                                trad_mix_schedule = NULL,
+                                roth_mix_schedule = NULL,
                                 inflation_rate = NULL,
                                 fee_rate = NULL) {
   results <- vector("list", years)
@@ -97,6 +106,9 @@ simulate_multi_year <- function(baseline_inputs,
     age_s <- age_spouse + (yr_idx - 1)
 
     # 1. RMD
+    # Tax logic: RMDs are taxable distributions and cannot be converted to Roth.
+    # We compute RMD only when age_primary >= rmd_age. This uses end of prior year
+    # balance and life expectancy factor. RMD increases AGI and IRMAA MAGI.
     rmd <- 0
     if (age_p >= rmd_age) {
       rmd <- trad_bal / compute_rmd_factor(age_p)
@@ -104,11 +116,16 @@ simulate_multi_year <- function(baseline_inputs,
     trad_after_rmd <- trad_bal - rmd
 
     # 2. Planned conversion (bounded by remaining balance)
+    # Financial note: Roth conversions move dollars from tax-deferred to tax-free,
+    # creating current-year ordinary income. We limit conversion to the balance
+    # after RMD, as RMD dollars are not eligible for conversion.
     planned_conv <- conv_sched[yr_idx]
     actual_conv <- min(planned_conv, trad_after_rmd)
     trad_after_conv <- trad_after_rmd - actual_conv
 
     # 3. Tax scenarios
+    # We compute two scenarios: with conversion and without conversion (baseline)
+    # to obtain the incremental tax attributable to the conversion amount.
     # With conversion
     with_conv <- scenario_tax(
       wages = baseline_inputs$wages,
@@ -150,26 +167,41 @@ simulate_multi_year <- function(baseline_inputs,
       tax_year = tax_year
     )
 
+    # Incremental effective tax rate on the conversion is a key planning metric.
     incremental_tax <- with_conv$total_tax_all - without_conv$total_tax_all
     eff_tax_rate_conversion <- if (actual_conv > 0) incremental_tax / actual_conv else NA_real_
 
     # 4. Derive (possibly asset-mix-based) growth rates
+    # Investment logic: Annual account growth can be modeled as a weighted average
+    # of asset-class expected returns, optionally adjusted for inflation (to get real)
+    # and for fees (expense drag). This keeps tax planning connected to portfolio
+    # assumptions without requiring full stochastic modeling.
     growth_trad_applied <- growth_trad
     growth_roth_applied <- growth_roth
     if (!is.null(asset_expected_returns)) {
+      # Determine mixes for this year: either static mix or from schedules (glide path)
+      trad_mix_year <- trad_asset_mix
+      roth_mix_year <- roth_asset_mix
+      if (!is.null(trad_mix_schedule)) {
+        if (yr_idx <= length(trad_mix_schedule)) trad_mix_year <- trad_mix_schedule[[yr_idx]]
+      }
+      if (!is.null(roth_mix_schedule)) {
+        if (yr_idx <= length(roth_mix_schedule)) roth_mix_year <- roth_mix_schedule[[yr_idx]]
+      }
+
       # Traditional account mix override
-      if (!is.null(trad_asset_mix)) {
-        if (abs(sum(trad_asset_mix) - 1) > 1e-6) stop("trad_asset_mix weights must sum to 1.")
-        missing_trad <- setdiff(names(trad_asset_mix), names(asset_expected_returns))
+      if (!is.null(trad_mix_year)) {
+        if (abs(sum(trad_mix_year) - 1) > 1e-6) stop("trad_asset_mix weights must sum to 1.")
+        missing_trad <- setdiff(names(trad_mix_year), names(asset_expected_returns))
         if (length(missing_trad)) stop("Missing expected returns for trad assets: ", paste(missing_trad, collapse = ", "))
-        growth_trad_applied <- sum(trad_asset_mix * asset_expected_returns[names(trad_asset_mix)])
+        growth_trad_applied <- sum(trad_mix_year * asset_expected_returns[names(trad_mix_year)])
       }
       # Roth account mix override
-      if (!is.null(roth_asset_mix)) {
-        if (abs(sum(roth_asset_mix) - 1) > 1e-6) stop("roth_asset_mix weights must sum to 1.")
-        missing_roth <- setdiff(names(roth_asset_mix), names(asset_expected_returns))
+      if (!is.null(roth_mix_year)) {
+        if (abs(sum(roth_mix_year) - 1) > 1e-6) stop("roth_asset_mix weights must sum to 1.")
+        missing_roth <- setdiff(names(roth_mix_year), names(asset_expected_returns))
         if (length(missing_roth)) stop("Missing expected returns for roth assets: ", paste(missing_roth, collapse = ", "))
-        growth_roth_applied <- sum(roth_asset_mix * asset_expected_returns[names(roth_asset_mix)])
+        growth_roth_applied <- sum(roth_mix_year * asset_expected_returns[names(roth_mix_year)])
       }
     }
     # Adjust for inflation (convert nominal expected returns to real) if provided
@@ -208,7 +240,7 @@ simulate_multi_year <- function(baseline_inputs,
       growth_roth_applied = growth_roth_applied
     )
 
-    # Update balances for next iteration
+    # Update balances for next iteration (start-of-next-year balances)
     trad_bal <- trad_end
     roth_bal <- roth_end
   }
