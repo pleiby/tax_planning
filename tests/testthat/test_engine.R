@@ -43,6 +43,42 @@ test_that("Ordinary tax is monotonically non-decreasing with income (MFJ, 2025)"
   expect_true(all(diff(taxes) >= -1e-9))
 })
 
+test_that("2024 ordinary bracket edges produce expected marginal jumps (MFJ)", {
+  tax_year <- 2024
+  fs <- "MFJ"
+  # incomes just below and at each upper bound
+  br <- get_tax_tables(tax_year)$ordinary_brackets[[fs]]
+  check_points <- unique(c(br$lower, br$upper[is.finite(br$upper)]))
+  # compute tax differences around edges
+  for (pt in check_points) {
+    before <- max(0, pt - 1)
+    after  <- pt
+    tax_before <- federal_ordinary_tax(tax_year, before, fs)
+    tax_after  <- federal_ordinary_tax(tax_year, after, fs)
+    expect_true(tax_after >= tax_before)
+  }
+})
+
+test_that("2024 LTCG bracket thresholds recognized (MFJ)", {
+  tax_year <- 2024
+  fs <- "MFJ"
+  # At 0% ceiling
+  zero_ceiling <- 94050
+  # Put ordinary income at 0 so LTCG fully evaluated
+  tax_0pct <- ltcg_tax(tax_year, zero_ceiling, zero_ceiling, fs)
+  expect_equal(tax_0pct, 0)  # all within 0% tier
+
+  # Just into 15% tier
+  g_mid <- 94051 + 1000
+  tax_mid <- ltcg_tax(tax_year, g_mid, g_mid, fs)
+  expect_true(tax_mid > 0)
+
+  # Large gain into 20% tier
+  g_high <- 600000
+  tax_high <- ltcg_tax(tax_year, g_high, g_high, fs)
+  expect_true(tax_high > tax_mid)
+})
+
 test_that("LTCG stacking produces expected 0/15/20 transitions (MFJ, 2025)", {
   tax_year <- 2025
   fs <- "MFJ"

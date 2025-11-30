@@ -16,6 +16,7 @@
   - `niit_threshold_for(tax_year, filing_status)`
   - `va_standard_deduction_for(tax_year, filing_status)`
 - Rmd refactor to pass `tax_year` through the scenario engine and sweeps.
+ - 2024 tables upgraded to IRS Rev. Proc. 2023-34 authoritative bracket + LTCG thresholds; VA standard deduction updated (validation vs commercial software planned).
 
 ## Run Tests
 

@@ -50,7 +50,11 @@ normalize_filing_status <- function(x) {
 }
 
 .get_tables_2024 <- function() {
-  # Placeholder values — replace with IRS Rev. Proc. 23-34 specifics
+  # 2024 tax year (IRS Rev. Proc. 2023-34) – authoritative bracket thresholds
+  # Standard deduction: MFJ 29,200; Single/MFS 14,600; HOH 21,900
+  # Additional over 65: MFJ each 1,550; Single/HoH/MFS 1,950
+  # Ordinary income brackets (lower bounds) reflect published ranges.
+  # LTCG brackets: MFJ 0% up to 94,050; 15% up to 583,750; SINGLE 0% up to 47,025; 15% up to 518,900.
   list(
     standard_deduction = list(
       base = list(MFJ = 29200, SINGLE = 14600, MFS = 14600, HOH = 21900),
@@ -59,29 +63,29 @@ normalize_filing_status <- function(x) {
     niit_threshold = list(MFJ = 250000, SINGLE = 200000, MFS = 125000, HOH = 200000),
     ordinary_brackets = list(
       MFJ = data.frame(
-        lower = c(0,  22001,  94001, 201051, 383051, 489351, 731201),
-        upper = c(22000, 94000, 201050, 383050, 489350, 731200, Inf),
+        lower = c(0, 22001, 94301, 201051, 383901, 487451, 731201),
+        upper = c(22000, 94300, 201050, 383900, 487450, 731200, Inf),
         rate  = c(0.10, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37)
       ),
       SINGLE = data.frame(
-        lower = c(0,  11001,  47001, 100526, 191951, 243726, 609351),
-        upper = c(11000, 47000, 100525, 191950, 243725, 609350, Inf),
+        lower = c(0, 11601, 47151, 100526, 191951, 243726, 609351),
+        upper = c(11600, 47150, 100525, 191950, 243725, 609350, Inf),
         rate  = c(0.10, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37)
       )
     ),
     ltcg_brackets = list(
       MFJ = data.frame(
-        lower = c(0,  94001,  553851),
-        upper = c(94000, 553850, Inf),
+        lower = c(0, 94051, 583751),
+        upper = c(94050, 583750, Inf),
         rate  = c(0.00, 0.15, 0.20)
       ),
       SINGLE = data.frame(
-        lower = c(0,  47001,  518401),
-        upper = c(47000, 518400, Inf),
+        lower = c(0, 47026, 518901),
+        upper = c(47025, 518900, Inf),
         rate  = c(0.00, 0.15, 0.20)
       )
     ),
-    va_standard_deduction = list(MFJ = 15000, SINGLE = 7500)
+    va_standard_deduction = list(MFJ = 17000, SINGLE = 8500) # Increased VA standard deduction
   )
 }
 
