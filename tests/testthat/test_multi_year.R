@@ -60,3 +60,28 @@ test_that("Effective tax rate NA when no conversion", {
   )
   expect_true(is.na(sim$eff_tax_rate_conversion[1]))
 })
+
+test_that("Multi-year simulation uses actual tax years with inflation", {
+  sim <- simulate_multi_year(
+    baseline_inputs = baseline_inputs,
+    years = 3,
+    start_year = 2025,
+    filing_status = "MFJ",
+    age_primary = 72,
+    age_spouse = 70,
+    trad_ira_start = 500000,
+    roth_start = 100000,
+    conversion_schedule = c(50000, 50000, 50000),
+    growth_trad = 0.05,
+    growth_roth = 0.05,
+    rmd_age = 73
+  )
+  # Verify tax years increment
+  expect_equal(sim$tax_year[1], 2025)
+  expect_equal(sim$tax_year[2], 2026)
+  expect_equal(sim$tax_year[3], 2027)
+  
+  # Tax should vary slightly due to bracket inflation even with same conversion
+  expect_true(sim$total_tax_all[1] != sim$total_tax_all[2] || sim$total_tax_all[2] != sim$total_tax_all[3])
+})
+

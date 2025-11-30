@@ -88,3 +88,49 @@ test_that("LTCG stacking produces expected 0/15/20 transitions (MFJ, 2025)", {
   taxes <- vapply(ltcg_vals, function(g) ltcg_tax(tax_year, total_income, g, fs), numeric(1))
   expect_true(all(taxes >= 0))
 })
+
+test_that("2026 tax brackets exist and show inflation increase from 2025", {
+  tax_year_2025 <- 2025
+  tax_year_2026 <- 2026
+  fs <- "MFJ"
+  
+  # Standard deduction should increase
+  sd_2025 <- standard_deduction(tax_year_2025, fs, age_primary = 64, age_spouse = 64)
+  sd_2026 <- standard_deduction(tax_year_2026, fs, age_primary = 64, age_spouse = 64)
+  expect_gt(sd_2026, sd_2025)
+  
+  # Ordinary bracket thresholds should increase
+  br_2025 <- get_tax_tables(tax_year_2025)$ordinary_brackets[[fs]]
+  br_2026 <- get_tax_tables(tax_year_2026)$ordinary_brackets[[fs]]
+  expect_gt(br_2026$upper[1], br_2025$upper[1]) # First bracket upper should be higher
+  
+  # LTCG 0% bracket should increase
+  ltcg_2025 <- get_tax_tables(tax_year_2025)$ltcg_brackets[[fs]]
+  ltcg_2026 <- get_tax_tables(tax_year_2026)$ltcg_brackets[[fs]]
+  expect_gt(ltcg_2026$upper[1], ltcg_2025$upper[1])
+})
+
+test_that("Inflation projection for 2027+ produces reasonable tables", {
+  tax_year_2027 <- 2027
+  fs <- "MFJ"
+  
+  # Should not error
+  tables_2027 <- get_tax_tables(tax_year_2027)
+  expect_true(!is.null(tables_2027))
+  
+  # Standard deduction should be greater than 2026
+  sd_2026 <- standard_deduction(2026, fs, age_primary = 64, age_spouse = 64)
+  sd_2027 <- standard_deduction(tax_year_2027, fs, age_primary = 64, age_spouse = 64)
+  expect_gt(sd_2027, sd_2026)
+  
+  # Ordinary brackets should show inflation
+  br_2026 <- get_tax_tables(2026)$ordinary_brackets[[fs]]
+  br_2027 <- tables_2027$ordinary_brackets[[fs]]
+  expect_gt(br_2027$upper[1], br_2026$upper[1])
+  
+  # NIIT threshold should remain constant (not inflation-adjusted)
+  niit_2026 <- niit_threshold_for(2026, fs)
+  niit_2027 <- niit_threshold_for(2027, fs)
+  expect_equal(niit_2027, niit_2026)
+})
+
