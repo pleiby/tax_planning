@@ -5,6 +5,7 @@
 - Single-year tax modeling for Roth conversions, DAF gifting, IRMAA, NIIT, and Virginia tax.
 - Parameterized by tax year via `R/tax_tables.R` (currently 2024 and 2025 tables).
 - Core analysis lives in `roth_daf_model_2025.Rmd` with plots and sweeps.
+- Functions are modularized in `R/` and sourced by the Rmd and tests.
 
 ## What’s New
 
@@ -40,16 +41,24 @@ Rscript -e 'if (!requireNamespace("testthat", quietly=TRUE)) install.packages("t
 Rscript -e 'rmarkdown::render("roth_daf_model_2025.Rmd")'
 ```
 
-## Files of Interest
+## Code Organization
 
-- `R/tax_tables.R` — tax tables + helpers (year-parameterized)
-- `roth_daf_model_2025.Rmd` — scenarios, sweeps, plots
-- `tests/testthat/*` — tests and snapshot sanity
-- `docs/modeling_context.md` — modeling scope, assumptions, and roadmap
+- `R/tax_tables.R`: Year-parameterized tables and helpers (standard deduction, federal ordinary/LTCG tax, NIIT thresholds, VA deduction).
+- `R/scenario_engine.R`: Core tax engine (`scenario_tax`), IRMAA helpers, NIIT/VA computations, and `run_conversion_sweep`.
+- `R/daf.R`: Donor-Advised Fund modeling (`run_daf_conversion_grid`) and `plot_daf_offset_heatmap` with avoided embedded gains logic.
+- `roth_daf_model_2025.Rmd`: Narrative + demos; sources modules and runs sweeps/plots.
+- `tests/testthat/*`: Behavior tests and snapshot sanity.
+- `docs/modeling_context.md`: Modeling scope, assumptions, and roadmap.
+
+All R module functions include roxygen2-style documentation. To generate `.Rd` help files for package use:
+
+```r
+roxygen2::roxygenise()
+```
 
 ## Roadmap
 
-- Add DAF sweep grid `run_daf_conversion_grid()` + visualization (heatmap/contours).
+- DAF sweep grid implemented with visualization (heatmap).
 - Verify IRMAA tables from CMS/SSA and add SINGLE support.
 - Multi-year IRA depletion + Roth growth with RMDs.
 - Optional Shiny dashboard.
