@@ -6,6 +6,8 @@ output: html_document
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE, digits = 2)
 source(file.path("R", "tax_tables.R"))
+source(file.path("R", "scenario_engine.R"))
+source(file.path("R", "daf.R"))
 ```
 
 ## Overview
@@ -22,7 +24,16 @@ Included:
 - Standard vs itemized deduction
 - Charitable deduction (30%/60% AGI limits)
 - Federal tax (ordinary + LTCG)
-- NIIT, IRMAA, Virginia tax (simplified)
+- NIIT, IRMAA, Virginia tax (s
+---
+
+## Code Organization
+
+- `R/tax_tables.R`: Year-parameterized tax tables and helpers (standard deduction, federal ordinary and LTCG tax, NIIT thresholds, VA deduction).
+- `R/scenario_engine.R`: Core tax engine (`scenario_tax`), IRMAA helpers, NIIT/VA computations, and `run_conversion_sweep` for effective-rate plots.
+- `R/daf.R`: Donor-Advised Fund modeling, including `run_daf_conversion_grid` and `plot_daf_offset_heatmap`, with avoided embedded gains logic.
+- `tests/testthat`: Automated tests for engine behavior and DAF grid.
+- This Rmd: Narrative + demos; sources modules in setup and avoids duplicating function bodies.
 
 ---
 
@@ -130,105 +141,8 @@ From CMS / SSA / Kiplinger:
 ---
 
 ```{r defFn_tax_functions}
-# Helper to validate filing status ------------------------------
-normalize_filing_status <- function(x) {
-  x <- trimws(toupper(x))
-  valid_filing_status <- c("MFJ", "SINGLE", "MFS", "HOH")
-  bad <- setdiff(unique(x), valid_filing_status)
-  if (length(bad)) {
-    stop(
-      "Unsupported filing_status value(s) found in normalize_filing_status: ",
-      paste(bad, collapse = ", "))
-  }
-  x
-}
-
-# Taxable Social Security (Pub. 915 approximation) ------------------
-taxable_ss <- function(ss_benefits,
-                       other_income,
-                       filing_status) {
-  if (ss_benefits <= 0) {
-    return(0)
-  }
-
-  provisional <- other_income + 0.5 * ss_benefits
-
-  if (filing_status == "MFJ") {
-    base1 <- 32000
-    base2 <- 44000
-  } else if (filing_status == "SINGLE") {
-    base1 <- 25000
-    base2 <- 34000
-  }
-
-  if (provisional <= base1) {
-    return(0)
-  } else if (provisional <= base2) {
-    return(min(0.5 * (provisional - base1), 0.5 * ss_benefits))
-  } else {
-    part1 <- 0.85 * (provisional - base2)
-    part2 <- min(0.5 * ss_benefits, 0.5 * (base2 - base1))
-    taxable <- min(part1 + part2, 0.85 * ss_benefits)
-    return(taxable)
-  }
-}
-
-# Progressive tax calculator ----------------------------------------
-# (Removed local progressive_tax / federal_ordinary_tax_2025 / ltcg_tax_2025 wrappers; using tax_tables versions.)
-
-# Charitable deduction caps (60% cash, 30% stock) -------------------
-charitable_deduction <- function(agi, cash_gift, stock_gift) {
-  ded_cash <- min(cash_gift, 0.60 * agi)
-  ded_stock <- min(stock_gift, 0.30 * agi)
-  list(
-    ded_cash  = ded_cash,
-    ded_stock = ded_stock,
-    total     = ded_cash + ded_stock
-  )
-}
-
-# Virginia tax (approximate brackets) -------------------------------
-va_tax <- function(va_base_income, filing_status, tax_year) {
-  va_taxable <- max(0, va_base_income - va_standard_deduction_for(tax_year, filing_status))
-
-  if (va_taxable <= 0) {
-    return(0)
-  }
-  tax <- 0
-  remaining <- va_taxable
-
-  tier <- min(remaining, 3000)
-  tax <- tax + tier * 0.02
-  remaining <- remaining - tier
-  if (remaining <= 0) {
-    return(tax)
-  }
-
-  tier <- min(remaining, 2000)
-  tax <- tax + tier * 0.03
-  remaining <- remaining - tier
-  if (remaining <= 0) {
-    return(tax)
-  }
-
-  tier <- min(remaining, 12000)
-  tax <- tax + tier * 0.05
-  remaining <- remaining - tier
-  if (remaining <= 0) {
-    return(tax)
-  }
-
-  tax + remaining * 0.0575
-}
-
-# NIIT ---------------------------------------------------------------
-niit_2025 <- function(magi, investment_income, filing_status, tax_year) {
-  thr <- niit_threshold_for(tax_year, filing_status)
-  if (magi <= thr || investment_income <= 0) {
-    return(0)
-  }
-  0.038 * min(investment_income, magi - thr)
-}
+# All tax computation functions now sourced from R/scenario_engine.R
+# This chunk is kept for backwards compatibility but no longer defines functions
 ```
 
 ### Define IRMAA Thresholds, and Compute IRMAA cliffs for given baseline MAGI
@@ -303,32 +217,7 @@ compute_irmaa_cliffs <- function(baseline_magi,
 
 ```{r defFn_calc_senior_bonus}
 # Senior bonus deduction from OBBB: $6,000 per 65+ (2025–2028)
-# Technically it phases out at higher MAGI (75k single / 150k MFJ), but we
-# can start with a simplified "full or zero" rule.
-
-calc_senior_bonus <- function(agi, filing_status, age_primary, age_spouse) {
-  n_65 <- 0L
-  if (!is.na(age_primary) && age_primary >= 65) n_65 <- n_65 + 1L
-  if (filing_status == "MFJ" &&
-      !is.na(age_spouse) &&
-      age_spouse >= 65) n_65 <- n_65 + 1L
-
-  if (n_65 == 0) return(0)
-
-  # Phaseout thresholds – simplified (full bonus below threshold, zero above)
-  thr <- dplyr::case_match(
-    filing_status,
-    "MFJ"    ~ 150000,
-    "SINGLE" ~ 75000,
-    "MFS"    ~ 75000,
-    "HOH"    ~ 75000,
-    .default = Inf
-  )
-
-  if (agi > thr) return(0)  # crude phaseout model
-
-  6000 * n_65
-}
+# Now sourced from R/scenario_engine.R
 ```
 
 ---
@@ -349,335 +238,14 @@ library(dplyr)
 library(purrr)
 library(tidyr)
 library(tibble)
-
-
-#' Title scenario_tax
-#'
-#' @param wages 
-#' @param pensions 
-#' @param ira_distrib 
-#' @param roth_conversion 
-#' @param other_income 
-#' @param ltcg 
-#' @param ss_benefits 
-#' @param salt_paid 
-#' @param mortgage_int 
-#' @param other_itemized 
-#' @param cash_charity 
-#' @param stock_charity 
-#' @param filing_status 
-#' @param age_primary 
-#' @param age_spouse 
-#'
-#' @returns tibble with tax results
-#' @export
-#'
-#' @examples
-scenario_tax <- function(
-  wages, pensions, ira_distrib, roth_conversion,
-  other_income, ltcg, ss_benefits,
-  tax_exempt_interest,
-  salt_paid, mortgage_int, other_itemized,
-  cash_charity, stock_charity,
-  filing_status, age_primary, age_spouse,
-  tax_year
-) {
-  # 1. non-SS income
-  non_ss_income <- wages + pensions + ira_distrib +
-    roth_conversion + other_income + ltcg
-
-  # 2. taxable SS
-  ss_taxable <- taxable_ss(ss_benefits, non_ss_income, filing_status)
-
-  # 3. AGI
-  agi <- non_ss_income + ss_taxable
-  
-  # 3a. senior bonus deduction (OBBB) – applies regardless of standard vs itemized
-  senior_bonus <- calc_senior_bonus(agi, filing_status, age_primary, age_spouse)
-  
-  # 4. Charitable deductions and itemized (pre-bonus)
-  charity <- charitable_deduction(agi, cash_charity, stock_charity)
-  itemized_pre_bonus <- salt_paid + mortgage_int + other_itemized + charity$total
-  
-  # 5. Standard deduction (without senior bonus)
-  std_ded <- standard_deduction(tax_year, filing_status, age_primary, age_spouse)
-  
-  # 6. Choose std vs itemized, then add senior bonus on top of the chosen path
-  if (itemized_pre_bonus > std_ded) {
-    deduction_type <- "Itemized"
-    deduction_used <- itemized_pre_bonus
-  } else {
-    deduction_type <- "Standard"
-    deduction_used <- std_ded
-  }
-  deduction_used <- deduction_used + senior_bonus
-
-  # 7. taxable income
-  taxable_income   <- max(0, agi - deduction_used)
-  taxable_ordinary <- max(0, taxable_income - ltcg)
-
-  fed_ordinary_tax <- federal_ordinary_tax(tax_year, taxable_ordinary, filing_status)
-  fed_ltcg_tax     <- ltcg_tax(tax_year, taxable_income, ltcg, filing_status)
-  fed_income_tax   <- fed_ordinary_tax + fed_ltcg_tax
-
-  # For IRMAA purposes, MAGI equals your AGI plus any tax-exempt interest, which is reported on line 2a of Form 1040. 
-  magi_irmaa <- agi + tax_exempt_interest
-
-  # For NIIT purposes, MAGI: AGI plus foreign income exclusions'
-  foreign_income_exclusions <- 0  # placeholder; usually zero unless you model it
-  magi_niit <- agi + foreign_income_exclusions
-
-
-  niit_tax  <- niit_2025(magi_niit, ltcg, filing_status, tax_year)
-  
-  # Virginia does NOT tax Social Security, so remove ss_taxable from the base
-  va_base_income <- agi - ss_taxable
-  va_income_tax <- va_tax(va_base_income, filing_status, tax_year)
-  # later: layer in the age-deduction / retirement subtraction,
-  # addin another parameter like va_retirement_subtraction and
-  # subtract it from va_base_income as well.
-
-  irmaa_cost <- irmaa_annual(magi_irmaa, filing_status, n_beneficiaries = 2)
-
-  total_tax_all <- fed_income_tax + niit_tax + va_income_tax + irmaa_cost
-
-  tibble(
-    agi              = agi,
-    magi             = magi_irmaa,
-    ss_taxable       = ss_taxable,
-    deduction_type   = deduction_type,
-    deduction_used   = deduction_used,
-    taxable_income   = taxable_income,
-    fed_income_tax   = fed_income_tax,
-    niit             = niit_tax,
-    va_income_tax    = va_income_tax,
-    irmaa_cost       = irmaa_cost,
-    total_tax_all    = total_tax_all,
-    roth_conversion  = roth_conversion,
-    charity_ded_total= charity$total
-  )
-}
+### Note: scenario & helper functions are sourced from `R/scenario_engine.R`.
+### This chunk retains the narrative context only.
 ```
 
 ```{r}
-#' Title run_conversion_sweep
-#'
-#' @param baseline_inputs list of baseline income and deduction inputs
-#' @param conv_seq sequence of roth conversion amounts to sweep over
-#' @param filing_status
-#' @param age_primary
-#' @param age_spouse 
-#'
-#' @returns list with:
-#'   - results: tibble with sweep results
-#'   - baseline_row: tibble with baseline (0 conversion) results
-#'   - irmaa_cliffs: tibble with IRMAA cliffs for this baseline
-#' @export
-#'
-#' @examples
-run_conversion_sweep <- function(baseline_inputs,
-                                 conv_seq,
-                                 filing_status,
-                                 age_primary,
-                                 age_spouse,
-                                 tax_year) {
-  # Build input grid
-  grid <- tibble::tibble(
-    roth_conversion = conv_seq
-  ) %>%
-    dplyr::mutate(
-      wages          = baseline_inputs$wages,
-      pensions       = baseline_inputs$pensions,
-      ira_distrib    = baseline_inputs$ira_distrib,
-      other_income   = baseline_inputs$other_income,
-      tax_exempt_interest = baseline_inputs$tax_exempt_interest,
-      ltcg           = baseline_inputs$ltcg,
-      ss_benefits    = baseline_inputs$ss_benefits,
-      salt_paid      = baseline_inputs$salt_paid,
-      mortgage_int   = baseline_inputs$mortgage_int,
-      other_itemized = baseline_inputs$other_itemized,
-      cash_charity   = baseline_inputs$cash_charity,
-      stock_charity  = baseline_inputs$stock_charity,
-      filing_status  = filing_status,
-      age_primary    = age_primary,
-      age_spouse     = age_spouse
-    )
-
-  # Run scenario_tax for each row
-  sweep_results <- grid %>%
-    dplyr::rowwise() %>%
-    dplyr::mutate(
-      calc = list(
-        scenario_tax(
-          wages, pensions, ira_distrib, roth_conversion,
-          other_income, ltcg, ss_benefits,
-          tax_exempt_interest,
-          salt_paid, mortgage_int, other_itemized,
-          cash_charity, stock_charity,
-          filing_status, age_primary, age_spouse, tax_year
-        )
-      )
-    ) %>%
-    dplyr::ungroup() %>%
-    # IMPORTANT: drop the outer columns and keep only the nested tibble
-    dplyr::select(calc) %>%
-    # dplyr::select(roth_conversion, calc) %>%
-    tidyr::unnest(calc)
-    # Or keep all and eliminate name clashes:
-    # tidyr::unnest(calc, names_sep = "_calc")
-
-  # Identify baseline (0 conversion) row
-  baseline_row <- sweep_results %>%
-    dplyr::filter(roth_conversion == 0) %>%
-    dplyr::slice(1)
-
-  baseline_total_tax <- baseline_row$total_tax_all
-  baseline_magi      <- baseline_row$magi
-
-  # Effective tax on the conversion
-  sweep_results <- sweep_results %>%
-    dplyr::mutate(
-      incremental_tax_vs_baseline = total_tax_all - baseline_total_tax,
-      eff_rate_on_conversion = dplyr::if_else(
-        roth_conversion > 0,
-        incremental_tax_vs_baseline / roth_conversion,
-        NA_real_
-      ),
-      eff_inc_tax_rate_on_conversion = if_else(
-        roth_conversion > 0,
-        (incremental_tax_vs_baseline - irmaa_cost) / roth_conversion,
-        NA_real_
-      )
-    )
-
-  # Compute IRMAA cliffs for this baseline
-  max_conv <- max(sweep_results$roth_conversion, na.rm = TRUE)
-  irmaa_cliffs <- compute_irmaa_cliffs(
-    baseline_magi = baseline_magi,
-    max_conversion = max_conv,
-    irmaa_table = irmaa_table_mfj_2025
-  )
-
-  list(
-    results      = sweep_results,
-    baseline_row = baseline_row,
-    irmaa_cliffs = irmaa_cliffs
-  )
-}
-
-## 3b. DAF Sweep with appreciated property
-
-# Compute marginal LTCG rate given total taxable income context
-marginal_ltcg_rate <- function(tax_year, total_taxable_income, ltcg_amt, filing_status) {
-  # approximate marginal by taxing an extra $1 of LTCG
-  base_tax <- ltcg_tax(tax_year, total_taxable_income, ltcg_amt, filing_status)
-  plus_tax <- ltcg_tax(tax_year, total_taxable_income + 1, ltcg_amt + 1, filing_status)
-  rate <- plus_tax - base_tax
-  max(0, min(0.20, rate))
-}
-
-# DAF grid over conversion and gifts (cash + appreciated stock)
-run_daf_conversion_grid <- function(baseline_inputs,
-                                    conv_seq,
-                                    daf_cash_seq,
-                                    daf_stock_fmv_seq,
-                                    daf_stock_basis,
-                                    filing_status,
-                                    age_primary,
-                                    age_spouse,
-                                    tax_year) {
-  grid <- tibble::tibble(
-    roth_conversion = rep(conv_seq, each = length(daf_cash_seq) * length(daf_stock_fmv_seq)),
-    daf_cash = rep(rep(daf_cash_seq, each = length(daf_stock_fmv_seq)), times = length(conv_seq)),
-    daf_stock_fmv = rep(daf_stock_fmv_seq, times = length(conv_seq) * length(daf_cash_seq))
-  ) %>%
-    dplyr::mutate(
-      wages          = baseline_inputs$wages,
-      pensions       = baseline_inputs$pensions,
-      ira_distrib    = baseline_inputs$ira_distrib,
-      other_income   = baseline_inputs$other_income,
-      tax_exempt_interest = baseline_inputs$tax_exempt_interest,
-      ltcg           = baseline_inputs$ltcg,
-      ss_benefits    = baseline_inputs$ss_benefits,
-      salt_paid      = baseline_inputs$salt_paid,
-      mortgage_int   = baseline_inputs$mortgage_int,
-      other_itemized = baseline_inputs$other_itemized,
-      filing_status  = filing_status,
-      age_primary    = age_primary,
-      age_spouse     = age_spouse
-    )
-
-  # Evaluate scenario with cash + stock gift caps and avoided embedded gains
-  results <- grid %>%
-    dplyr::rowwise() %>%
-    dplyr::mutate(
-      # Scenario with gifts applied
-      calc = list(
-        scenario_tax(
-          wages, pensions, ira_distrib, roth_conversion,
-          other_income, ltcg, ss_benefits,
-          tax_exempt_interest,
-          salt_paid, mortgage_int, other_itemized,
-          daf_cash, daf_stock_fmv,
-          filing_status, age_primary, age_spouse,
-          tax_year
-        )
-      )
-    ) %>%
-    dplyr::ungroup() %>%
-    dplyr::select(daf_cash, daf_stock_fmv, ltcg, calc) %>%
-    tidyr::unnest(calc)
-
-  # Baseline row (no conversion, no gifts)
-  baseline_row <- scenario_tax(
-    baseline_inputs$wages, baseline_inputs$pensions, baseline_inputs$ira_distrib, 0,
-    baseline_inputs$other_income, baseline_inputs$ltcg, baseline_inputs$ss_benefits,
-    baseline_inputs$tax_exempt_interest,
-    baseline_inputs$salt_paid, baseline_inputs$mortgage_int, baseline_inputs$other_itemized,
-    0, 0,
-    filing_status, age_primary, age_spouse,
-    tax_year
-  )
-
-  baseline_total_tax <- baseline_row$total_tax_all
-  baseline_magi      <- baseline_row$magi
-
-  # Embedded gain and avoided taxes components (approximate marginal rates)
-  results <- results %>%
-    dplyr::rowwise() %>%
-    dplyr::mutate(
-      embedded_gain = max(0, daf_stock_fmv - daf_stock_basis),
-      # marginal LTCG rate approximation at this scenario’s taxable context
-      m_ltcg_rate = marginal_ltcg_rate(tax_year, taxable_income, ltcg, filing_status),
-      avoided_fed_ltcg = embedded_gain * m_ltcg_rate,
-      # NIIT avoided only if MAGI over threshold
-      niit_thr = niit_threshold_for(tax_year, filing_status),
-      avoided_niit = dplyr::if_else(magi > niit_thr, 0.038 * min(embedded_gain, magi - niit_thr), 0),
-      # VA: treat CG taxed at ordinary marginal approx (use delta of ordinary tax for +$1 income)
-      m_va_rate = {
-        base <- va_tax(taxable_income - ltcg, filing_status, tax_year)
-        plus <- va_tax(taxable_income - ltcg + 1, filing_status, tax_year)
-        max(0, plus - base)
-      },
-      avoided_state = embedded_gain * m_va_rate,
-      incremental_tax_vs_baseline = total_tax_all - baseline_total_tax,
-      eff_rate_on_conversion = dplyr::if_else(
-        roth_conversion > 0,
-        incremental_tax_vs_baseline / roth_conversion,
-        NA_real_
-      )
-    )
-
-  results
-}
-
-plot_daf_offset_heatmap <- function(daf_results) {
-  df <- daf_results %>% dplyr::filter(roth_conversion > 0)
-  ggplot2::ggplot(df, ggplot2::aes(x = roth_conversion/1000, y = daf_stock_fmv/1000, fill = incremental_tax_vs_baseline)) +
-    ggplot2::geom_tile() +
-    ggplot2::scale_fill_viridis_c(option = "C", name = "Incremental tax ($)") +
-    ggplot2::labs(x = "Roth conversion (thousands)", y = "DAF appreciated stock FMV (thousands)", title = "DAF offsets conversion: incremental tax heatmap")
-}
+### Note: sweep and DAF functions are sourced from `R/scenario_engine.R` and `R/daf.R`.
+### This chunk retains the narrative context only.
+```
 ```
 
 #### Plot helpers (also functional)
@@ -1005,7 +573,7 @@ unit_tests <- function() {
   ) %>%
     rowwise() %>%
     mutate(
-      niit = niit_2025(magi, inv_income, "MFJ", tax_year)
+      niit = niit_tax(magi, inv_income, "MFJ", tax_year)
     ) %>%
     ungroup()
   
