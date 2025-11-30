@@ -189,6 +189,88 @@ The multi-year simulation engine (`R/multi_year_engine.R`) provides comprehensiv
 
 ---
 
+### 📐 Integrated Tax + Investment Planning Roadmap
+
+The tax engine increasingly interfaces with investment and retirement planning decisions (asset allocation, withdrawal sequencing, guardrails). A phased approach ensures correctness and extensibility.
+
+#### Phase Overview
+| Phase | Focus | Deliverables |
+|-------|-------|--------------|
+|1|Deterministic asset-mix growth|`simulate_multi_year` asset mix + expected returns; per-year applied growth columns|
+|2|Glide path / dynamic allocation|Time-varying mixes (list or function); validation tests for weight evolution|
+|3|Withdrawal strategy abstractions|Strategy interface (fixed %, guardrails, floor/ceiling, RMD-only, tax-aware ordering)|
+|4|Monte Carlo returns|Asset table with expected_return, volatility, correlation; multi-path simulation; seed control|
+|5|Success metrics|Probability of depletion, sustainable real spend, cumulative tax drag, IRMAA tier exposure|
+|6|Optimizer layer|Search / heuristic or dynamic programming minimizing composite objective (tax + risk + IRMAA) |
+|7|Reporting / Dashboard|HTML/Shiny summary with charts (spend trajectory, balances, tax breakdown, risk bands)|
+
+#### Core Design Principles
+- Separation of concerns: portfolio evolution calculates growth; tax engine remains purely income→tax.
+- Deterministic first, then stochastic (enforce identical outputs for seed=123 across runs).
+- Backward compatibility: default arguments reproduce legacy scalar growth behavior.
+- Transparency: record applied growth rates and mixes directly in yearly output.
+- Composability: each year’s result is an immutable record (avoid hidden global state).
+- Auditability: attach metadata (version, seed, inflation assumptions) to multi-path summaries.
+
+#### Portfolio Modeling (Future)
+`portfolio_state` (list or S3): balances, asset_mix, expected_return, volatility (optional), beta (optional), expense_ratio.
+
+`portfolio_params` will eventually include:
+- `assets` tibble: asset, expected_return, volatility, beta, expense_ratio
+- `correlation_matrix`: symmetric matrix for multivariate shocks
+- `mode`: "deterministic" | "stochastic"
+- `inflation_rate`, `fee_rate`
+
+Helper: `derive_growth_rate(mix, assets, inflation_rate=NULL, fee_rate=NULL)` returns net annual growth.
+
+#### Withdrawal Strategy Abstractions (Planned)
+`withdraw_strategy(year_index, portfolio_state, context)` → list(trad_withdraw, roth_withdraw, taxable_withdraw, notes)
+
+Strategies:
+- Fixed percentage (e.g. 4% of total start-of-year balance)
+- Guardrails (Guyton-Klinger style with upper/lower bands)
+- Floor/Ceiling inflation-adjusted targets
+- RMD-only baseline
+- Tax-aware ordering (optimize marginal tax + IRMAA cliff avoidance)
+
+#### Success Metrics (Phase 5)
+| Metric | Definition |
+|--------|------------|
+|Probability of ruin|Share of Monte Carlo paths with balances below threshold before horizon|
+|Cumulative tax drag|Sum of taxes / sum of gross withdrawals|
+|Sustainable real spend|Median (and p10/p90) inflation-adjusted after-tax spend trajectory|
+|IRMAA exposure|Distribution of years in each surcharge tier|
+|Effective conversion tax|Incremental tax / conversion amount averaged across years|
+
+#### Optimization Concepts (Phase 6)
+Objective candidates: minimize present value of taxes + weighted IRMAA costs – risk penalties, subject to spend floor.
+Potential methods: grid search for small schedules; heuristic local search; dynamic programming (state: age, balances, tax bracket).
+
+#### Performance & Caching
+- Memoize tax results for identical income vectors (conversion / RMD permutations) in Monte Carlo loops.
+- Precompute bracket threshold inflation paths.
+- Vectorize IRMAA cliff detection.
+
+#### Data Contracts (Draft)
+- `TaxScenarioInput`: wages, pensions, ira_distrib, roth_conversion, etc.
+- `PortfolioState`: trad_balance, roth_balance, asset_mix_trad, asset_mix_roth.
+- `WithdrawalDecision`: amounts + rationale.
+- `YearResult`: union of tax + portfolio + withdrawal + metadata.
+- `SimulationSummary`: aggregate metrics + metadata + seed.
+
+---
+
+### ✅ Phase 1 Implementation Status
+Deterministic asset-mix growth added to `simulate_multi_year` via optional arguments:
+- `asset_expected_returns`, `trad_asset_mix`, `roth_asset_mix`, `inflation_rate`, `fee_rate`
+Outputs now include applied rate columns: `growth_trad_applied`, `growth_roth_applied`.
+Backward compatible (legacy scalar rates used when mixes absent).
+
+Next incremental step: add glide path support (Phase 2) without changing existing signatures—likely via `trad_mix_schedule` / `roth_mix_schedule` (list of year-indexed mixes) or a callback function.
+
+
+---
+
 ### 🛡️ Data Integrity & Provenance Controls
 
 The following safeguards reduce risk of incorrect or stale tax inputs:

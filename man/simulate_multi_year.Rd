@@ -16,7 +16,12 @@ simulate_multi_year(
   conversion_schedule,
   growth_trad = 0.05,
   growth_roth = 0.05,
-  rmd_age = 73
+  rmd_age = 73,
+  asset_expected_returns = NULL,
+  trad_asset_mix = NULL,
+  roth_asset_mix = NULL,
+  inflation_rate = NULL,
+  fee_rate = NULL
 )
 }
 \arguments{
@@ -43,6 +48,16 @@ simulate_multi_year(
 \item{growth_roth}{Annual growth rate for Roth IRA after conversion.}
 
 \item{rmd_age}{Age at which RMDs begin (current law 73).}
+
+\item{asset_expected_returns}{Optional named numeric vector of expected annual nominal returns (e.g. c(stocks=0.07, bonds=0.03)).}
+
+\item{trad_asset_mix}{Optional named numeric vector of weights summing to 1 for traditional IRA asset allocation (names must match asset_expected_returns).}
+
+\item{roth_asset_mix}{Optional named numeric vector of weights summing to 1 for Roth IRA asset allocation.}
+
+\item{inflation_rate}{Optional annual inflation rate; if supplied, expected returns are converted to real by subtracting this value.}
+
+\item{fee_rate}{Optional annual fee drag applied equally to both accounts after inflation adjustment.}
 }
 \value{
 Tibble with per-year balances, distributions, and tax metrics.
@@ -56,4 +71,30 @@ Order of operations per year:
 \item Compute taxes via scenario_tax for with-conversion and without-conversion cases.
 \item Grow remaining traditional IRA and Roth IRA by specified growth rates.
 }
+}
+\details{
+If asset mix parameters and expected returns are supplied, per-year growth rates are derived as the weighted sum of expected returns (optionally adjusted for inflation and fees). Otherwise the scalar growth_trad / growth_roth values are used. Applied growth rates are reported in columns \code{growth_trad_applied} and \code{growth_roth_applied}.
+}
+\examples{
+asset_returns <- c(stocks = 0.08, bonds = 0.03, cash = 0.01)
+trad_mix <- c(stocks = 0.60, bonds = 0.30, cash = 0.10)
+roth_mix <- c(stocks = 0.80, bonds = 0.15, cash = 0.05)
+simulate_multi_year(
+  baseline_inputs = list(wages=0,pensions=30000,ira_distrib=0,other_income=0,ltcg=0,
+    ss_benefits=40000,tax_exempt_interest=0,salt_paid=10000,mortgage_int=0,other_itemized=0,
+    cash_charity=2000,stock_charity=0),
+  years = 2,
+  start_year = 2025,
+  filing_status = "MFJ",
+  age_primary = 72,
+  age_spouse = 70,
+  trad_ira_start = 500000,
+  roth_start = 100000,
+  conversion_schedule = c(50000,50000),
+  asset_expected_returns = asset_returns,
+  trad_asset_mix = trad_mix,
+  roth_asset_mix = roth_mix,
+  inflation_rate = 0.02,
+  fee_rate = 0.001
+)
 }
