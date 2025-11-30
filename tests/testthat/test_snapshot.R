@@ -33,10 +33,10 @@ calc_snapshot <- function() {
 
   fed_income_tax <- federal_ordinary_tax(tax_year, taxable_ordinary, fs) + ltcg_tax(tax_year, taxable_income, ltcg, fs)
   magi_irmaa <- agi + tax_exempt_interest
-  niit_tax <- 0
+  fed_niit_tax <- 0
   va_income_tax <- 0
   irmaa_cost <- 0
-  total_tax_all <- fed_income_tax + niit_tax + va_income_tax + irmaa_cost
+  total_tax_all <- fed_income_tax + fed_niit_tax + va_income_tax + irmaa_cost
 
   list(
     agi = agi,

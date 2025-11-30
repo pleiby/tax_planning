@@ -37,32 +37,30 @@ Build a flexible tax modeling engine to analyze Roth conversions, charitable gif
 In `test_harness.R`:
 
 - IRMAA tier lookup (MAGI ↦ surcharge)
-    
+
 - NIIT threshold and rate application
-    
+
 - VA state bracket tests
-    
+
 - Taxable Social Security progression test
-    
+
 - Effective marginal tax rate visualization
-    
+
 - Conversion sweep runs correctly with IRMAA cliff overlays
-    
 
 ---
 
 ### 📈 Conversion Sweep Features
 
 - Run simulations across Roth conversion amounts
-    
+
 - Detect precise conversion amounts where IRMAA tiers start
-    
+
 - Visualize effective tax rate vs conversion
-    
+
 - Graph total tax + IRMAA cost
-    
+
 - Shows how “DAF gift offsets conversion”
-    
 
 ---
 
@@ -86,7 +84,7 @@ In `test_harness.R`:
 
 - Federal ordinary tax via 2025 bracket tables (`federal_brackets_2025`) and `progressive_tax` integrated in scenario engine.
 - Long-term capital gains stacking logic (`ltcg_tax_2025`).
-- NIIT calculation with filing-status thresholds (`niit_2025`).
+- NIIT calculation with filing-status thresholds (`niit_tax`).
 - Virginia bracket logic excluding Social Security from base (`va_tax`).
 - Social Security taxable portion (Pub 915 style) via `taxable_ss`.
 - Standard vs itemized deduction selection including age add-on; senior bonus applied post selection.

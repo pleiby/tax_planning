@@ -9,7 +9,7 @@ calc_fed_tax <- function(tax_year, taxable_ordinary, taxable_income, ltcg, filin
 }
 
 # NIIT helper (replicates Rmd behavior using tax_tables thresholds)
-niit_2025 <- function(magi, investment_income, filing_status, tax_year) {
+niit_tax <- function(magi, investment_income, filing_status, tax_year) {
   thr <- niit_threshold_for(tax_year, filing_status)
   if (magi <= thr || investment_income <= 0) return(0)
   0.038 * min(investment_income, magi - thr)
@@ -20,9 +20,9 @@ test_that("NIIT threshold applies correctly (MFJ)", {
   thr <- niit_threshold_for(tax_year, "MFJ")
   expect_equal(thr, 250000)
   # At MAGI below threshold, NIIT = 0
-  expect_equal(niit_2025(magi = thr - 10000, investment_income = 50000, filing_status = "MFJ", tax_year = tax_year), 0)
+  expect_equal(niit_tax(magi = thr - 10000, investment_income = 50000, filing_status = "MFJ", tax_year = tax_year), 0)
   # Above threshold: 3.8% * min(inv_income, excess)
-  expect_equal(niit_2025(magi = thr + 10000, investment_income = 50000, filing_status = "MFJ", tax_year = tax_year), 0.038 * min(50000, 10000))
+  expect_equal(niit_tax(magi = thr + 10000, investment_income = 50000, filing_status = "MFJ", tax_year = tax_year), 0.038 * min(50000, 10000))
 })
 
 test_that("Standard deduction increases with age 65+ counts", {
