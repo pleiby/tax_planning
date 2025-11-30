@@ -186,6 +186,23 @@ The multi-year simulation engine (`R/multi_year_engine.R`) provides comprehensiv
 
 ---
 
+### 🛡️ Data Integrity & Provenance Controls
+
+The following safeguards reduce risk of incorrect or stale tax inputs:
+
+- **Year Metadata**: Each tax table list includes `metadata` (year, source_url, publication_date, source_type, provisional flag, notes). Retrieve via `tax_table_metadata(year)`.
+- **Provisional Isolation**: Years marked `provisional = TRUE` (2025, 2026) require explicit opt-in (`use_provisional = TRUE`). Disabling provisional mode inflates from the latest authoritative base (2024) instead of using provisional values.
+- **Inflation Projection Transparency**: Future-year projections record `projected_from`, `inflation_rate`, and `projection_method` for audit.
+- **Structural Tests**: Validate monotonic bracket ordering and non-overlap across filing statuses (ordinary & LTCG).
+- **Cross-Year Inflation Sanity**: Ensures projected standard deduction and first bracket edges follow uniform inflation within rounding tolerance; NIIT thresholds verified constant.
+- **Staleness Guard**: Fails tests if provisional tables exceed aging threshold (currently 450 days) without authoritative Rev. Proc replacement.
+- **Fallback Safety**: Automatic inflation projection prevents silent failure when authoritative data missing.
+- **Planned Hardening**: Ingestion script for parsing official IRS Rev. Proc tables; reduce staleness threshold once ingestion automated.
+
+Usage recommendation: Include `tax_table_metadata()` snapshots alongside scenario outputs for external validation or audit trails.
+
+---
+
 ### 🔗 Sources to include later
 
 |Type|Source|

@@ -80,3 +80,18 @@ roxygen2::roxygenise()
 - Verify IRMAA tables from CMS/SSA and add SINGLE/MFS/HoH support
 - Tax-exempt interest sensitivity analysis
 - Optional Shiny dashboard
+
+## Data Integrity & Provenance
+
+To minimize risk of source/data mismatches in tax modeling:
+
+- **Metadata per Year**: Each tax table list now includes `metadata` (year, `source_url`, `publication_date`, `source_type`, `provisional`, `notes`). Access with `tax_table_metadata(year)`. 2024 is authoritative; 2025 & 2026 currently provisional.
+- **Provisional Opt-In**: `get_tax_tables(year, use_provisional = FALSE)` falls back to inflation-projected authoritative data (2024 base) if a year is provisional, ensuring reproducible runs without silently adopting provisional values.
+- **Uniform Inflation Projection**: Future years (>2026) inflate from 2026 (if provisional enabled) or 2024 (if disabled) using a documented uniform rate (default 2.8%). Projection metadata annotates `projected_from`, `inflation_rate`, and `projection_method`.
+- **Structural Validation Tests**: Bracket monotonicity, non-overlap, and metadata presence enforced in `test_tax_table_metadata.R`.
+- **Cross-Year Inflation Sanity**: `test_inflation_sanity.R` confirms projected standard deduction and first bracket edges match expected inflation (±1 rounding tolerance) and NIIT thresholds remain flat.
+- **Staleness Guard**: `test_provisional_staleness.R` fails if provisional data exceeds a configurable age threshold (currently 450 days) without authoritative replacement.
+- **Fallback Safety**: If provisional disabled and no authoritative year exists, inflation projection ensures continuity rather than silent NA or error.
+- **Next Hardening Steps**: Planned ingestion script (parse IRS Rev. Proc PDF / structured tables) and tighter staleness threshold once annual update workflow is routine.
+
+Recommended practice: Run full test suite before relying on provisional-year planning outputs and include metadata snapshot with external deliverables.
