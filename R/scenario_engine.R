@@ -70,25 +70,10 @@ calc_senior_bonus <- function(agi, filing_status, age_primary, age_spouse) {
   6000 * n_65
 }
 
-irmaa_annual <- function(magi, filing_status, n_beneficiaries = 2) {
-  if (filing_status != "MFJ") return(0)
-  irmaa_table_mfj_2025 <- tibble::tribble(
-    ~lower_magi, ~upper_magi, ~annual_surcharge_per_person,
-    -Inf, 212000, 0,
-    212000, 266000, 12 * (74 + 13.70),
-    266000, 334000, 12 * (185 + 35.30),
-    334000, 400000, 12 * (295.90 + 57.00),
-    400000, 750000, 12 * (406.90 + 78.60),
-    750000, Inf, 12 * (443.90 + 85.80)
-  )
-  row <- irmaa_table_mfj_2025[magi > irmaa_table_mfj_2025$lower_magi & magi <= irmaa_table_mfj_2025$upper_magi,]
-  if (nrow(row) == 0) return(0)
-  n_beneficiaries * row$annual_surcharge_per_person
-}
-
-compute_irmaa_cliffs <- function(baseline_magi, max_conversion, irmaa_table = NULL) {
-  if (is.null(irmaa_table)) {
-    irmaa_table <- tibble::tribble(
+irmaa_base_table_2025 <- function(filing_status) {
+  fs <- normalize_filing_status(filing_status)
+  if (fs == "MFJ") {
+    return(tibble::tribble(
       ~lower_magi, ~upper_magi, ~annual_surcharge_per_person,
       -Inf, 212000, 0,
       212000, 266000, 12 * (74 + 13.70),
@@ -96,13 +81,42 @@ compute_irmaa_cliffs <- function(baseline_magi, max_conversion, irmaa_table = NU
       334000, 400000, 12 * (295.90 + 57.00),
       400000, 750000, 12 * (406.90 + 78.60),
       750000, Inf, 12 * (443.90 + 85.80)
-    )
+    ))
+  }
+  stop("IRMAA base table for filing_status ", fs, " (2025) not provided. Supply via irmaa_table param.")
+}
+
+irmaa_annual <- function(magi, filing_status, n_beneficiaries = 2, irmaa_table = NULL) {
+  if (missing(magi)) return(0)
+  table_to_use <- if (is.null(irmaa_table)) irmaa_base_table_2025(filing_status) else irmaa_table
+  row <- table_to_use[magi > table_to_use$lower_magi & magi <= table_to_use$upper_magi,]
+  if (nrow(row) == 0) return(0)
+  n_beneficiaries * row$annual_surcharge_per_person
+}
+
+compute_irmaa_cliffs <- function(baseline_magi, max_conversion, irmaa_table = NULL, filing_status = "MFJ") {
+  if (is.null(irmaa_table)) {
+    irmaa_table <- irmaa_base_table_2025(filing_status)
   }
   irmaa_table %>%
     dplyr::filter(lower_magi > baseline_magi) %>%
     dplyr::mutate(conv_at_lower = lower_magi - baseline_magi) %>%
     dplyr::filter(conv_at_lower > 0, conv_at_lower <= max_conversion) %>%
     dplyr::mutate(conv_k = conv_at_lower / 1000)
+}
+
+# Project IRMAA tables forward by inflation
+# base_table: tibble with lower_magi, upper_magi, annual_surcharge_per_person
+# years: integer number of years to project
+# annual_inflation: e.g., 0.03 for 3%
+irmaa_project_table <- function(base_table, years = 2, annual_inflation = 0.03) {
+  if (years <= 0 || annual_inflation < 0) return(base_table)
+  factor <- (1 + annual_inflation) ^ years
+  base_table %>%
+    dplyr::mutate(
+      lower_magi = dplyr::if_else(is.infinite(lower_magi), lower_magi, lower_magi * factor),
+      upper_magi = dplyr::if_else(is.infinite(upper_magi), upper_magi, upper_magi * factor)
+    )
 }
 
 niit_tax <- function(magi, investment_income, filing_status, tax_year) {
