@@ -66,15 +66,19 @@ In `test_harness.R`:
 
 ### ⚙️ Next Steps (Planned)
 
-|Task|Priority|
-|---|---|
-|Parameterize engine by tax year (2024, 2025+)|High|
-|Add realistic RMD modeling|Medium|
-|Add multiyear IRA depletion + Roth growth|Medium|
-|Add DAF gifting sweep|High|
-|Allow tax-exempt interest toggle (IRMAA sensitivity)|High|
-|Build Shiny/UI dashboard|Optional|
-|Confirm IRMAA thresholds & numbers against official CMS docs|Required|
+|Task|Priority|Status|
+|---|---|---|
+|Parameterize engine by tax year (2024, 2025+)|High|✅ Done (2024/2025)|
+|Add realistic RMD modeling|Medium|✅ Done|
+|Add multiyear IRA depletion + Roth growth|Medium|✅ Done|
+|Add 2026+ tax brackets with inflation projection|High|Pending|
+|Add DAF gifting sweep|High|✅ Done|
+|Allow tax-exempt interest toggle (IRMAA sensitivity)|High|Planned|
+|IRA differential growth by asset mix|Medium|Planned|
+|Strategy optimizer (minimize tax/IRMAA)|Medium|Planned|
+|Export CSV for commercial software validation|Medium|Planned|
+|Build Shiny/UI dashboard|Optional|Future|
+|Confirm IRMAA thresholds & numbers against official CMS docs|Required|Partial (MFJ only)|
 
 ---
 
@@ -117,16 +121,68 @@ In `test_harness.R`:
 
 #### Targeted Next Steps
 
-1. Abstract tax-year tables (`R/tax_tables.R` + `get_tax_tables(year)`).
-2. Generalize deduction/bracket functions to accept `tax_year`.
-3. Replace IRMAA tables with CMS Part B & D surcharges (MFJ + SINGLE) + projection helper.
-4. Implement DAF gift sweep: `run_daf_conversion_grid()` with heatmap/contour plotting.
-5. Add RMD + multiyear engine (Uniform Lifetime Table + balance evolution).
-6. Vectorize tax-exempt interest to show IRMAA threshold movement.
-7. Refine senior bonus phase-out (progressive reduction model).
-8. Move tests to structured `testthat` harness; CI-ready.
-9. Encode OBBB SALT cap & phase-down logic.
-10. Add roxygen docs for all exported functions; optional pkgdown site.
+1. ✅ Abstract tax-year tables (`R/tax_tables.R` + `get_tax_tables(year)`).
+2. ✅ Generalize deduction/bracket functions to accept `tax_year`.
+3. ✅ Replace IRMAA tables with CMS Part B & D surcharges (MFJ + SINGLE) + projection helper.
+4. ✅ Implement DAF gift sweep: `run_daf_conversion_grid()` with heatmap/contour plotting.
+5. ✅ Add RMD + multiyear engine (Uniform Lifetime Table + balance evolution).
+6. 🔄 Add 2026+ tax brackets and inflation projection for future years.
+7. 🔄 IRA differential growth assumptions per asset mix.
+8. 🔄 Strategy optimizer (minimize cumulative tax or IRMAA exposure).
+9. 🔄 Export comparison CSV for external validation.
+10. Vectorize tax-exempt interest to show IRMAA threshold movement.
+11. Refine senior bonus phase-out (progressive reduction model).
+12. ✅ Move tests to structured `testthat` harness; CI-ready.
+13. Encode OBBB SALT cap & phase-down logic.
+14. ✅ Add roxygen docs for all exported functions; optional pkgdown site.
+
+---
+
+### 📊 Multi-Year Analysis (Implemented)
+
+#### Status: ✅ Operational (commit 92a54c7)
+
+The multi-year simulation engine (`R/multi_year_engine.R`) provides comprehensive modeling of Roth conversion strategies over time.
+
+#### Features
+
+- **RMD Modeling** (`compute_rmd_factor`)
+  - Uniform Lifetime Table (ages 73-100) per IRS Pub. 590-B
+  - Automatic calculation when age_primary >= rmd_age (default 73)
+  - RMD amount excluded from conversion-eligible balance
+
+- **Multi-Year Simulation** (`simulate_multi_year`)
+  - Year-by-year traditional and Roth IRA balance tracking
+  - Planned Roth conversion schedule with balance constraints
+  - RMD distribution (taxable, cannot be converted)
+  - Differential growth rates (traditional vs Roth)
+  - Incremental tax calculation (with vs without conversion)
+  - Effective tax rate per conversion amount
+
+- **Order of Operations (per year)**
+  1. Determine RMD if age_primary >= rmd_age
+  2. Apply RMD (taxable) distribution
+  3. Apply planned Roth conversion from remaining balance
+  4. Compute taxes via `scenario_tax` for both scenarios
+  5. Grow remaining traditional and Roth IRA balances
+
+#### Test Coverage
+
+- ✅ 5 tests in `tests/testthat/test_multi_year.R`
+- ✅ All 35 tests passing
+- Validates: IRA depletion, RMD onset at age 73, effective tax rate calculation
+
+#### Current Limitations
+
+- Tax year constraint: Uses single start_year for all simulation years (awaiting 2026+ brackets)
+- Single growth rate: No asset mix differentiation yet
+
+#### Next Enhancements
+
+1. Add 2026+ tax brackets with inflation projection
+2. IRA differential growth by asset mix (stocks vs bonds)
+3. Strategy optimizer (minimize cumulative tax or IRMAA)
+4. CSV export for commercial software validation
 
 ---
 

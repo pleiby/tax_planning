@@ -47,8 +47,9 @@ Rscript -e 'rmarkdown::render("roth_daf_model_2025.Rmd")'
 - `R/tax_tables.R`: Year-parameterized tables and helpers (standard deduction, federal ordinary/LTCG tax, NIIT thresholds, VA deduction).
 - `R/scenario_engine.R`: Core tax engine (`scenario_tax`), IRMAA helpers, NIIT/VA computations, and `run_conversion_sweep`.
 - `R/daf.R`: Donor-Advised Fund modeling (`run_daf_conversion_grid`) and `plot_daf_offset_heatmap` with avoided embedded gains logic.
+- `R/multi_year_engine.R`: Multi-year simulation with RMD modeling (`compute_rmd_factor`, `simulate_multi_year`); tracks IRA depletion, Roth growth, and conversion strategies over time.
 - `roth_daf_model_2025.Rmd`: Narrative + demos; sources modules and runs sweeps/plots.
-- `tests/testthat/*`: Behavior tests and snapshot sanity.
+- `tests/testthat/*`: Behavior tests and snapshot sanity (35 tests including multi-year validation).
 - `docs/modeling_context.md`: Modeling scope, assumptions, and roadmap.
 
 All R module functions include roxygen2-style documentation. To generate `.Rd` help files for package use:
@@ -59,7 +60,23 @@ roxygen2::roxygenise()
 
 ## Roadmap
 
-- DAF sweep grid implemented with visualization (heatmap).
-- Verify IRMAA tables from CMS/SSA and add SINGLE support.
-- Multi-year IRA depletion + Roth growth with RMDs.
-- Optional Shiny dashboard.
+### ✅ Completed
+
+- Year-parameterized tax tables (2024, 2025)
+- DAF sweep grid with visualization (heatmap)
+- Multi-year IRA depletion + Roth growth with RMDs
+- Comprehensive test suite (35 tests passing)
+- IRMAA base table API with projection helper (MFJ)
+
+### 🔄 In Progress
+
+- Add 2026+ tax brackets (known) with inflation projection for future years
+- IRA differential growth assumptions per asset mix
+- Strategy optimizer (minimize cumulative tax or IRMAA exposure)
+- Export CSV for commercial software validation
+
+### 📋 Planned
+
+- Verify IRMAA tables from CMS/SSA and add SINGLE/MFS/HoH support
+- Tax-exempt interest sensitivity analysis
+- Optional Shiny dashboard
