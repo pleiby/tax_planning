@@ -129,15 +129,19 @@ In `test_harness.R`:
 5. ✅ Add RMD + multiyear engine (Uniform Lifetime Table + balance evolution).
 6. ✅ Add 2026+ tax brackets and inflation projection for future years.
 7. ✅ Complete roxygen2 docs for all R/ modules.
-8. 🔄 IRA differential growth assumptions per asset mix.
-9. 🔄 Strategy optimizer (minimize cumulative tax or IRMAA exposure).
-10. 🔄 Export comparison CSV for external validation.
-11. 🔄 Alternative Minimum Tax (AMT) calculation with exemption phase-out.
-12. Vectorize tax-exempt interest to show IRMAA threshold movement.
-13. Refine senior bonus phase-out (progressive reduction model).
-14. ✅ Move tests to structured `testthat` harness; CI-ready.
-15. Encode OBBB SALT cap & phase-down logic (currently simple input).
-16. ✅ Add tax table metadata and data integrity controls.
+8. ✅ IRA differential growth assumptions per asset mix (Phase 1: deterministic + Phase 2: glide paths).
+9. 🔄 Withdrawal strategy abstractions (fixed %, guardrails, RMD-only, floor-ceiling, tax-aware).
+10. 🔄 Retirement success metrics (probability of ruin, sustainable spend, tax drag, IRMAA exposure).
+11. 🔄 Strategy optimizer (minimize cumulative tax or IRMAA exposure).
+12. 🔄 Export comparison CSV for external validation.
+13. 🔄 Alternative Minimum Tax (AMT) calculation with exemption phase-out.
+14. Vectorize tax-exempt interest to show IRMAA threshold movement.
+15. Refine senior bonus phase-out (progressive reduction model).
+16. ✅ Move tests to structured `testthat` harness; CI-ready.
+17. Encode OBBB SALT cap & phase-down logic (currently simple input).
+18. ✅ Add tax table metadata and data integrity controls.
+19. 🔄 Portfolio helper module with asset table (expected_return, volatility, beta).
+20. 🔄 Monte Carlo stochastic returns with correlation matrices and seed control.
 
 ---
 
@@ -171,21 +175,31 @@ The multi-year simulation engine (`R/multi_year_engine.R`) provides comprehensiv
 
 #### Test Coverage
 
-- ✅ 5 tests in `tests/testthat/test_multi_year.R`
-- ✅ All 35 tests passing
-- Validates: IRA depletion, RMD onset at age 73, effective tax rate calculation
+- ✅ 140 tests passing across all modules
+- `test_multi_year.R`: IRA depletion, RMD onset at age 73, effective tax rate
+- `test_asset_mix_growth.R`: Weighted returns, inflation/fee adjustments
+- `test_glide_path.R`: Year-indexed mixes change applied growth
 
-#### Current Limitations
+#### Asset Mix & Glide Path Features (Phase 1 & 2)
 
-- Tax year constraint: Uses single start_year for all simulation years (awaiting 2026+ brackets)
-- Single growth rate: No asset mix differentiation yet
+- ✅ **Deterministic Asset Mix Growth**
+  - Optional `asset_expected_returns`, `trad_asset_mix`, `roth_asset_mix` parameters
+  - Weighted average growth derived from asset class expected returns
+  - Optional `inflation_rate` and `fee_rate` adjustments for real net returns
+  - Applied rates recorded in `growth_trad_applied`, `growth_roth_applied` columns
+
+- ✅ **Glide Path Support**
+  - `trad_mix_schedule`, `roth_mix_schedule` for year-indexed time-varying allocations
+  - Automatic de-risking or rebalancing patterns over simulation horizon
+  - Liberal inline comments explaining tax and investment logic
 
 #### Next Enhancements
 
-1. Add 2026+ tax brackets with inflation projection
-2. IRA differential growth by asset mix (stocks vs bonds)
-3. Strategy optimizer (minimize cumulative tax or IRMAA)
+1. Withdrawal strategy abstractions (Phase 3)
+2. Retirement success metrics (Phase 5)
+3. Strategy optimizer (minimize cumulative tax or IRMAA) (Phase 6)
 4. CSV export for commercial software validation
+5. Monte Carlo stochastic returns (Phase 4)
 
 ---
 
@@ -260,13 +274,26 @@ Potential methods: grid search for small schedules; heuristic local search; dyna
 
 ---
 
-### ✅ Phase 1 Implementation Status
+### ✅ Phase 1 & 2 Implementation Status
+
+**Phase 1: Deterministic Asset-Mix Growth (commit e1d00b3)**
+
 Deterministic asset-mix growth added to `simulate_multi_year` via optional arguments:
+
 - `asset_expected_returns`, `trad_asset_mix`, `roth_asset_mix`, `inflation_rate`, `fee_rate`
+
 Outputs now include applied rate columns: `growth_trad_applied`, `growth_roth_applied`.
 Backward compatible (legacy scalar rates used when mixes absent).
 
-Next incremental step: add glide path support (Phase 2) without changing existing signatures—likely via `trad_mix_schedule` / `roth_mix_schedule` (list of year-indexed mixes) or a callback function.
+**Phase 2: Glide Path Support (commit d353832)**
+
+Time-varying asset allocations implemented via:
+
+- `trad_mix_schedule`, `roth_mix_schedule` (list of year-indexed mixes)
+- Liberal inline comments explaining tax and investment logic throughout
+- Test coverage: 140 tests passing including glide path validation
+
+Next incremental step: Phase 3 withdrawal strategy abstractions (fixed %, guardrails, RMD-only, floor-ceiling, tax-aware ordering).
 
 
 ---
