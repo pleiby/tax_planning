@@ -201,7 +201,21 @@ inflate_tax_tables <- function(base_tables, inflation_rate, years_forward) {
   )
 }
 
-# Public accessor with inflation projection for years beyond 2026
+#' Retrieve tax tables for a given year
+#'
+#' Returns the full set of tax parameters for `tax_year`, including
+#' standard deductions, ordinary and LTCG brackets, NIIT thresholds,
+#' and Virginia standard deduction. For provisional years (2025/2026),
+#' set `use_provisional = FALSE` to fall back to inflation-projected
+#' authoritative 2024 tables. Years beyond 2026 are projected by uniform
+#' inflation from the chosen base.
+#'
+#' @param tax_year Integer tax year (>= 2024)
+#' @param default_inflation_rate Annual inflation rate for projections (default 0.028)
+#' @param use_provisional Logical; if FALSE, uses inflation from authoritative base
+#' @return A list containing `metadata`, `standard_deduction`, `ordinary_brackets`,
+#'   `ltcg_brackets`, `niit_threshold`, and `va_standard_deduction`
+#' @export
 get_tax_tables <- function(tax_year, default_inflation_rate = 0.028, use_provisional = TRUE) {
   # Authoritative years
   if (tax_year == 2024) return(.get_tables_2024())
@@ -224,6 +238,10 @@ get_tax_tables <- function(tax_year, default_inflation_rate = 0.028, use_provisi
 }
 
 #' Retrieve metadata for a tax year
+#' @param tax_year Integer tax year
+#' @param ... Additional arguments forwarded to `get_tax_tables`
+#' @return A metadata list containing provenance information for the tax tables
+#' @export
 tax_table_metadata <- function(tax_year, ...) {
   tt <- get_tax_tables(tax_year, ...)
   md <- tt$metadata
@@ -233,6 +251,14 @@ tax_table_metadata <- function(tax_year, ...) {
 
 # --- Parameterized helpers ---------------------------------------------------
 
+#' Compute standard deduction with age-based additions
+#'
+#' @param tax_year Integer tax year
+#' @param filing_status Filing status code (MFJ, SINGLE, MFS, HOH)
+#' @param age_primary Age of primary taxpayer
+#' @param age_spouse Age of spouse (NA if not applicable)
+#' @return Standard deduction amount for the filing unit
+#' @export
 standard_deduction <- function(tax_year, filing_status, age_primary, age_spouse = NA) {
   fs <- normalize_filing_status(filing_status)
   tt <- get_tax_tables(tax_year)
@@ -244,6 +270,12 @@ standard_deduction <- function(tax_year, filing_status, age_primary, age_spouse 
   base + n65 * add
 }
 
+#' NIIT threshold for filing status and year
+#'
+#' @param tax_year Integer tax year
+#' @param filing_status Filing status code
+#' @return NIIT MAGI threshold (statutory, not inflation-adjusted)
+#' @export
 niit_threshold_for <- function(tax_year, filing_status) {
   fs <- normalize_filing_status(filing_status)
   tt <- get_tax_tables(tax_year)
@@ -252,6 +284,12 @@ niit_threshold_for <- function(tax_year, filing_status) {
   thr
 }
 
+#' Progressive tax calculator for a bracket table
+#'
+#' @param taxable_income Taxable amount to apply against brackets
+#' @param brackets_df Data frame with `lower`, `upper`, and `rate` columns
+#' @return Tax computed using inclusive lower bounds and rates
+#' @keywords internal
 progressive_tax <- function(taxable_income, brackets_df) {
   if (taxable_income <= 0) return(0)
   tax <- 0
@@ -268,6 +306,13 @@ progressive_tax <- function(taxable_income, brackets_df) {
   tax
 }
 
+#' Compute federal ordinary income tax
+#'
+#' @param tax_year Integer tax year
+#' @param ordinary_income Taxable ordinary income (excludes LTCG)
+#' @param filing_status Filing status code
+#' @return Federal ordinary income tax
+#' @export
 federal_ordinary_tax <- function(tax_year, ordinary_income, filing_status) {
   if (ordinary_income <= 0) return(0)
   fs <- normalize_filing_status(filing_status)
@@ -276,6 +321,16 @@ federal_ordinary_tax <- function(tax_year, ordinary_income, filing_status) {
   progressive_tax(ordinary_income, brackets)
 }
 
+#' Compute federal long-term capital gains tax with stacking
+#'
+#' @description Applies LTCG brackets by stacking gains atop ordinary income
+#' within total taxable income.
+#' @param tax_year Integer tax year
+#' @param total_taxable_income Total taxable income (ordinary + LTCG)
+#' @param ltcg_amt Long-term capital gains amount
+#' @param filing_status Filing status code
+#' @return Federal LTCG tax
+#' @export
 ltcg_tax <- function(tax_year, total_taxable_income, ltcg_amt, filing_status) {
   if (ltcg_amt <= 0) return(0)
   fs <- normalize_filing_status(filing_status)
@@ -299,6 +354,12 @@ ltcg_tax <- function(tax_year, total_taxable_income, ltcg_amt, filing_status) {
   tax
 }
 
+#' Virginia standard deduction for filing status and year
+#'
+#' @param tax_year Integer tax year
+#' @param filing_status Filing status code
+#' @return Virginia standard deduction amount
+#' @export
 va_standard_deduction_for <- function(tax_year, filing_status) {
   fs <- normalize_filing_status(filing_status)
   tt <- get_tax_tables(tax_year)
