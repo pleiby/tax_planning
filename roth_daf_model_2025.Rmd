@@ -8,6 +8,7 @@ knitr::opts_chunk$set(echo = TRUE, digits = 2)
 source(file.path("R", "tax_tables.R"))
 source(file.path("R", "scenario_engine.R"))
 source(file.path("R", "daf.R"))
+source(file.path("R", "multi_year_engine.R"))
 ```
 
 ## Overview
@@ -537,97 +538,133 @@ ggplot(sweep_obj$results,
 ---
 
 ```{r}
-## ---- tests_basic_sanity, echo=TRUE ----------------------------------
 
-unit_tests <- function() {
-  library(dplyr)
-  library(tibble)
-  
-  cat("== Basic sanity tests ==\n\n")
-  
-  # 1. IRMAA bands -------------------------------------------------------
-  
-  test_magi <- c(210000, 220000, 270000, 335000, 410000, 800000)
-  
-  irmaa_tests <- tibble(magi = test_magi) %>%
-    rowwise() %>%
-    mutate(
-      irmaa_one = irmaa_annual(magi, "MFJ", n_beneficiaries = 1),
-      irmaa_two = irmaa_annual(magi, "MFJ", n_beneficiaries = 2)
-    ) %>%
-    ungroup()
-  
-  cat("IRMAA test table (per couple vs MAGI):\n")
-  print(irmaa_tests)
-  
-  # You can plug these MAGI values into an online IRMAA calculator
-  # and verify that each magi falls in the expected tier, and that
-  # irmaa_two is approx 2 * (12 * (monthly Part B + D IRMAA)).
-  # https://boomerbenefits.com/irmaa-calculator/
-  
-  # 2. NIIT --------------------------------------------------------------
-  
-  niit_test <- tibble(
-    magi = c(240000, 260000),
-    inv_income = 50000
-  ) %>%
-    rowwise() %>%
-    mutate(
-      niit = niit_tax(magi, inv_income, "MFJ", tax_year)
-    ) %>%
-    ungroup()
-  
-  # Expect: at 240k, NIIT=0; at 260k, NIIT = 3.8% * min(50k, 10k) = 380
-  cat("\nNIIT test table (MFJ):\n")
-  print(niit_test)
-  
-  
-  # 3. VA tax brackets ---------------------------------------------------
-  
-  va_tests <- tibble(
-    va_baseincome = c(17500, 20500, 22500, 27500, 47500)
-  ) %>%
-    rowwise() %>%
-    mutate(va_tax = va_tax(va_baseincome, "MFJ", tax_year)) %>%
-    ungroup()
-  
-  cat("\nVirginia tax test table (no SS, pure taxable base):\n")
-  # For example, at 10k:
-  # 0–3k @2% = 60; 3–5k @3% = 60; 5–10k @5% = 250; total 370
-  # see e.g. https://smartasset.com/taxes/virginia-tax-calculator
-  # https://www.individual.tax.virginia.gov/tools/#/calculators/individualIncome
-  print(va_tests)
-  
-  
-  # 4. Taxable Social Security -------------------------------------------
-  
-  ss_tests <- tibble(
-    ss_benefits   = c(20000, 40000, 40000),
-    other_income  = c(0, 20000, 80000),
-    filing_status = "MFJ"
-  ) %>%
-    rowwise() %>%
-    mutate(
-      taxable_ss_amt = taxable_ss(ss_benefits, other_income, filing_status)
-    ) %>%
-    ungroup()
-  
-  cat("\nTaxable Social Security test table (MFJ):\n")
-  print(ss_tests)
-  # Sanity: taxable_ss_amt should be between 0 and 85% of ss_benefits,
-  # and should increase with other_income.
-}
+```
 
-unit_tests()
+## Testing
+
+Comprehensive test coverage is maintained in `tests/testthat/`. Run tests with:
+
+```r
+testthat::test_dir("tests/testthat")
+```
+
+Current test coverage includes:
+- IRMAA tier lookup and surcharge calculation
+- NIIT threshold application and rate
+- VA state bracket logic
+- Taxable Social Security progression
+- DAF conversion grid behavior
+- Multi-year RMD and conversion modeling
+- Tax table metadata and structural validation
+- Cross-year inflation sanity checks
+- Provisional table staleness guard
+
+---
+
+## Multi-Year Scenario Analysis
+
+```{r multiyear_demo, echo=TRUE, message=FALSE}
+library(dplyr)
+library(tibble)
+
+# Example multi-year simulation comparing conversion strategies
+baseline_multi <- list(
+  wages = 0,
+  pensions = 35000,
+  other_income = 0,
+  ltcg = 5000,
+  ss_benefits = 48000,
+  tax_exempt_interest = 0,
+  salt_paid = 10000,
+  mortgage_int = 0,
+  other_itemized = 0,
+  cash_charity = 3000,
+  stock_charity = 0
+)
+
+# Strategy A: Aggressive early conversions
+strategy_a <- simulate_multi_year(
+  baseline_inputs = baseline_multi,
+  years = 10,
+  start_year = 2025,
+  filing_status = "MFJ",
+  age_primary = 72,
+  age_spouse = 70,
+  trad_ira_start = 800000,
+  roth_start = 200000,
+  conversion_schedule = c(100000, 80000, 60000, rep(40000, 7)),
+  growth_trad = 0.05,
+  growth_roth = 0.06,
+  rmd_age = 73
+)
+
+# Strategy B: Moderate steady conversions
+strategy_b <- simulate_multi_year(
+  baseline_inputs = baseline_multi,
+  years = 10,
+  start_year = 2025,
+  filing_status = "MFJ",
+  age_primary = 72,
+  age_spouse = 70,
+  trad_ira_start = 800000,
+  roth_start = 200000,
+  conversion_schedule = rep(50000, 10),
+  growth_trad = 0.05,
+  growth_roth = 0.06,
+  rmd_age = 73
+)
+
+# Strategy C: Minimal conversions (RMD only)
+strategy_c <- simulate_multi_year(
+  baseline_inputs = baseline_multi,
+  years = 10,
+  start_year = 2025,
+  filing_status = "MFJ",
+  age_primary = 72,
+  age_spouse = 70,
+  trad_ira_start = 800000,
+  roth_start = 200000,
+  conversion_schedule = rep(0, 10),
+  growth_trad = 0.05,
+  growth_roth = 0.06,
+  rmd_age = 73
+)
+
+comparison <- tibble(
+  year = strategy_a$year_index,
+  strat_a_cumul_tax = cumsum(strategy_a$total_tax_all),
+  strat_b_cumul_tax = cumsum(strategy_b$total_tax_all),
+  strat_c_cumul_tax = cumsum(strategy_c$total_tax_all),
+  strat_a_roth_end = strategy_a$roth_end,
+  strat_b_roth_end = strategy_b$roth_end,
+  strat_c_roth_end = strategy_c$roth_end,
+  strat_a_trad_end = strategy_a$trad_end,
+  strat_b_trad_end = strategy_b$trad_end,
+  strat_c_trad_end = strategy_c$trad_end
+)
+
+cat("Multi-Year Strategy Comparison Summary:\n")
+print(comparison %>% filter(year %in% c(1, 5, 10)), n = 20)
+
+cat("\n10-Year Totals:\n")
+cat(sprintf("Strategy A - Cumulative Tax: $%.0f, Final Roth: $%.0f, Final Trad: $%.0f\n",
+            tail(comparison$strat_a_cumul_tax, 1), tail(comparison$strat_a_roth_end, 1), tail(comparison$strat_a_trad_end, 1)))
+cat(sprintf("Strategy B - Cumulative Tax: $%.0f, Final Roth: $%.0f, Final Trad: $%.0f\n",
+            tail(comparison$strat_b_cumul_tax, 1), tail(comparison$strat_b_roth_end, 1), tail(comparison$strat_b_trad_end, 1)))
+cat(sprintf("Strategy C - Cumulative Tax: $%.0f, Final Roth: $%.0f, Final Trad: $%.0f\n",
+            tail(comparison$strat_c_cumul_tax, 1), tail(comparison$strat_c_roth_end, 1), tail(comparison$strat_c_trad_end, 1)))
 ```
 
 ---
 
 ## Next Steps
 
-- [ ] Add test "chunk" with unit tests
-- [ ] Add sweep over DAF gift amounts, crossing with Roth conversion amounts.
-- [ ] Replace placeholder IRMAA surcharges with real CMS 2025 data.
+- [ ] Add Alternative Minimum Tax (AMT) calculation
+- [ ] Implement strategy optimizer (minimize cumulative tax or IRMAA exposure)
+- [ ] Export comparison CSV for external commercial software validation
+- [ ] Add IRMAA tables for SINGLE/MFS/HoH filing statuses
+- [ ] Refine senior bonus deduction phase-out logic
 - Adjust SALT logic if needed.
 - Extend to multi-year conversion strategy with IRA depletion modeling.
 
