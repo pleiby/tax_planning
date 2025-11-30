@@ -1,5 +1,14 @@
 # Core scenario engine functions extracted from Rmd for reuse in tests
 
+# Silence NSE notes from dplyr/tidyr
+utils::globalVariables(c(
+  "lower_magi", "conv_at_lower", "roth_conversion", "wages", "pensions",
+  "ira_distrib", "other_income", "ltcg", "ss_benefits", "tax_exempt_interest",
+  "salt_paid", "mortgage_int", "other_itemized", "cash_charity", "stock_charity",
+  "filing_status", "age_primary", "age_spouse", "calc", "total_tax_all", "magi",
+  "irmaa_cost"
+))
+
 normalize_filing_status <- function(x) {
   x <- trimws(toupper(x))
   valid_filing_status <- c("MFJ", "SINGLE", "MFS", "HOH")
@@ -40,6 +49,7 @@ va_tax <- function(va_base_income, filing_status, tax_year) {
   if (va_taxable <= 0) return(0)
   tax <- 0; remaining <- va_taxable
   tier <- min(remaining, 3000); tax <- tax + tier * 0.02; remaining <- remaining - tier; if (remaining <= 0) return(tax)
+
   tier <- min(remaining, 2000); tax <- tax + tier * 0.03; remaining <- remaining - tier; if (remaining <= 0) return(tax)
   tier <- min(remaining, 12000); tax <- tax + tier * 0.05; remaining <- remaining - tier; if (remaining <= 0) return(tax)
   tax + remaining * 0.0575
@@ -95,7 +105,7 @@ compute_irmaa_cliffs <- function(baseline_magi, max_conversion, irmaa_table = NU
     dplyr::mutate(conv_k = conv_at_lower / 1000)
 }
 
-niit_2025 <- function(magi, investment_income, filing_status, tax_year) {
+niit_tax <- function(magi, investment_income, filing_status, tax_year) {
   thr <- niit_threshold_for(tax_year, filing_status)
   if (magi <= thr || investment_income <= 0) return(0)
   0.038 * min(investment_income, magi - thr)
@@ -125,12 +135,13 @@ scenario_tax <- function(
   fed_ltcg_tax     <- ltcg_tax(tax_year, taxable_income, ltcg, filing_status)
   fed_income_tax   <- fed_ordinary_tax + fed_ltcg_tax
   magi_irmaa <- agi + tax_exempt_interest
-  magi_niit <- agi
-  niit_tax <- niit_2025(magi_niit, ltcg, filing_status, tax_year)
+  foreign_income_exclusions = 0
+  magi_niit <- agi + foreign_income_exclusions
+  fed_niit_tax <- niit_tax(magi_niit, ltcg, filing_status, tax_year)
   va_base_income <- agi - ss_taxable
   va_income_tax <- va_tax(va_base_income, filing_status, tax_year)
   irmaa_cost <- irmaa_annual(magi_irmaa, filing_status, n_beneficiaries = 2)
-  total_tax_all <- fed_income_tax + niit_tax + va_income_tax + irmaa_cost
+  total_tax_all <- fed_income_tax + fed_niit_tax + va_income_tax + irmaa_cost
   tibble::tibble(
     agi = agi,
     magi = magi_irmaa,
@@ -139,11 +150,92 @@ scenario_tax <- function(
     deduction_used = deduction_used,
     taxable_income = taxable_income,
     fed_income_tax = fed_income_tax,
-    niit = niit_tax,
+    niit = fed_niit_tax,
     va_income_tax = va_income_tax,
     irmaa_cost = irmaa_cost,
     total_tax_all = total_tax_all,
     roth_conversion = roth_conversion,
     charity_ded_total = charity$total
+  )
+}
+
+# Sweep over conversion amounts and compute IRMAA cliffs
+run_conversion_sweep <- function(baseline_inputs,
+                                 conv_seq,
+                                 filing_status,
+                                 age_primary,
+                                 age_spouse,
+                                 tax_year) {
+  grid <- tibble::tibble(
+    roth_conversion = conv_seq
+  ) %>%
+    dplyr::mutate(
+      wages               = baseline_inputs$wages,
+      pensions            = baseline_inputs$pensions,
+      ira_distrib         = baseline_inputs$ira_distrib,
+      other_income        = baseline_inputs$other_income,
+      tax_exempt_interest = baseline_inputs$tax_exempt_interest,
+      ltcg                = baseline_inputs$ltcg,
+      ss_benefits         = baseline_inputs$ss_benefits,
+      salt_paid           = baseline_inputs$salt_paid,
+      mortgage_int        = baseline_inputs$mortgage_int,
+      other_itemized      = baseline_inputs$other_itemized,
+      cash_charity        = baseline_inputs$cash_charity,
+      stock_charity       = baseline_inputs$stock_charity,
+      filing_status       = filing_status,
+      age_primary         = age_primary,
+      age_spouse          = age_spouse
+    )
+
+  sweep_results <- grid %>%
+    dplyr::rowwise() %>%
+    dplyr::mutate(
+      calc = list(
+        scenario_tax(
+          wages, pensions, ira_distrib, roth_conversion,
+          other_income, ltcg, ss_benefits,
+          tax_exempt_interest,
+          salt_paid, mortgage_int, other_itemized,
+          cash_charity, stock_charity,
+          filing_status, age_primary, age_spouse, tax_year
+        )
+      )
+    ) %>%
+    dplyr::ungroup() %>%
+    dplyr::select(calc) %>%
+    tidyr::unnest(calc)
+
+  baseline_row <- sweep_results %>%
+    dplyr::filter(roth_conversion == 0) %>%
+    dplyr::slice(1)
+
+  baseline_total_tax <- baseline_row$total_tax_all
+  baseline_magi      <- baseline_row$magi
+
+  sweep_results <- sweep_results %>%
+    dplyr::mutate(
+      incremental_tax_vs_baseline = total_tax_all - baseline_total_tax,
+      eff_rate_on_conversion = dplyr::if_else(
+        roth_conversion > 0,
+        incremental_tax_vs_baseline / roth_conversion,
+        NA_real_
+      ),
+      eff_inc_tax_rate_on_conversion = dplyr::if_else(
+        roth_conversion > 0,
+        (incremental_tax_vs_baseline - irmaa_cost) / roth_conversion,
+        NA_real_
+      )
+    )
+
+  max_conv <- max(sweep_results$roth_conversion, na.rm = TRUE)
+  irmaa_cliffs <- compute_irmaa_cliffs(
+    baseline_magi = baseline_magi,
+    max_conversion = max_conv
+  )
+
+  list(
+    results      = sweep_results,
+    baseline_row = baseline_row,
+    irmaa_cliffs = irmaa_cliffs
   )
 }

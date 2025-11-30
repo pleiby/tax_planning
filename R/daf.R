@@ -1,5 +1,21 @@
 # DAF-related functions extracted from Rmd for test reuse
 
+# Silence NSE notes from dplyr/tidyr
+utils::globalVariables(c(
+  "wages", "pensions", "ira_distrib", "roth_conversion", "other_income",
+  "ltcg", "ss_benefits", "tax_exempt_interest", "salt_paid", "mortgage_int",
+  "other_itemized", "daf_cash", "daf_stock_fmv", "filing_status",
+  "age_primary", "age_spouse", "calc", "taxable_income", "magi",
+  "total_tax_all", "incremental_tax_vs_baseline"
+))
+
+#' Marginal LTCG rate approximation
+#' @param tax_year Integer tax year
+#' @param total_taxable_income Total taxable income
+#' @param ltcg_amt Long-term capital gains amount
+#' @param filing_status Filing status code
+#' @return Approximate marginal LTCG rate (0–0.20)
+
 marginal_ltcg_rate <- function(tax_year, total_taxable_income, ltcg_amt, filing_status) {
   base_tax <- ltcg_tax(tax_year, total_taxable_income, ltcg_amt, filing_status)
   plus_tax <- ltcg_tax(tax_year, total_taxable_income + 1, ltcg_amt + 1, filing_status)
@@ -7,6 +23,17 @@ marginal_ltcg_rate <- function(tax_year, total_taxable_income, ltcg_amt, filing_
   max(0, min(0.20, rate))
 }
 
+#' Run DAF + conversion grid and compute avoided taxes
+#' @param baseline_inputs Baseline inputs list
+#' @param conv_seq Sequence of Roth conversion amounts
+#' @param daf_cash_seq Sequence of DAF cash gifts
+#' @param daf_stock_fmv_seq Sequence of DAF appreciated stock FMV gifts
+#' @param daf_stock_basis Basis for donated stock (constant across grid)
+#' @param filing_status Filing status code
+#' @param age_primary Age of primary taxpayer
+#' @param age_spouse Age of spouse
+#' @param tax_year Integer tax year
+#' @return Tibble with grid results and avoided tax components
 run_daf_conversion_grid <- function(baseline_inputs,
                                     conv_seq,
                                     daf_cash_seq,
@@ -94,6 +121,9 @@ run_daf_conversion_grid <- function(baseline_inputs,
   results
 }
 
+#' Heatmap of incremental tax vs baseline for DAF offsets
+#' @param daf_results Tibble returned from `run_daf_conversion_grid`
+#' @return ggplot object
 plot_daf_offset_heatmap <- function(daf_results) {
   df <- daf_results %>% dplyr::filter(roth_conversion > 0)
   ggplot2::ggplot(df, ggplot2::aes(x = roth_conversion/1000, y = daf_stock_fmv/1000, fill = incremental_tax_vs_baseline)) +
