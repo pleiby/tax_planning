@@ -59,7 +59,7 @@ simulate_multi_year <- function(baseline_inputs,
   if (length(conv_sched) < years) conv_sched <- c(conv_sched, rep(0, years - length(conv_sched)))
 
   for (yr_idx in seq_len(years)) {
-    tax_year <- start_year  # constrain to single provided tax year tables for now
+    tax_year <- start_year + (yr_idx - 1)  # Use actual tax year for each simulation year
     age_p <- age_primary + (yr_idx - 1)
     age_s <- age_spouse + (yr_idx - 1)
 
