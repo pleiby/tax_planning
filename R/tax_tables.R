@@ -15,50 +15,69 @@ normalize_filing_status <- function(x) {
 # Extend these with authoritative sources as you add years.
 
 .get_tables_2026 <- function() {
-  # 2026 tax year — PROVISIONAL values
-  # Source: IRS Newsroom, "IRS releases tax inflation adjustments for tax year 2026
-  # including amendments from the One Big Beautiful Bill", Oct 9, 2025.
-  # Use these values until the formal Revenue Procedure is published; update when finalized.
-  # Standard deduction (provisional): MFJ 32,300; Single/MFS 16,150; HOH 24,250
-  # Additional over 65 (provisional): MFJ each 1,650; Single/HoH/MFS 2,050
-  # Ordinary income brackets reflect ~2.8% inflation adjustment (provisional thresholds).
-  # LTCG brackets (provisional): MFJ 0% up to 99,700; 15% up to 619,375; SINGLE 0% up to 49,850; 15% up to 550,100
+  # 2026 tax year — PROVISIONAL (Newsroom IR-2025-103, Oct 9 2025)
+  # Source URL: https://www.irs.gov/newsroom/irs-releases-tax-inflation-adjustments-for-tax-year-2026-including-amendments-from-the-one-big-beautiful-bill
+  # Standard deduction: MFJ 32,200; SINGLE/MFS 16,100; HOH 24,150
+  # Add'l over 65: MFJ each 1,650; SINGLE/HOH/MFS 2,050
+  # Marginal thresholds (top remains 37% > 768,700 MFJ / > 640,600 SINGLE):
+  # MFJ: 10% 0–24,800; 12% >24,800–100,800; 22% >100,800–211,400; 24% >211,400–403,550; 32% >403,550–512,450; 35% >512,450–768,700; 37% >768,700
+  # SINGLE: 10% 0–12,400; 12% >12,400–50,400; 22% >50,400–105,700; 24% >105,700–201,775; 32% >201,775–256,225; 35% >256,225–640,600; 37% >640,600
+  # Converted to inclusive lower/upper bounds (progressive_tax expects +1 offset logic):
   list(
+    metadata = list(
+      tax_year = 2026,
+      source_url = "https://www.irs.gov/newsroom/irs-releases-tax-inflation-adjustments-for-tax-year-2026-including-amendments-from-the-one-big-beautiful-bill",
+      publication_date = as.Date("2025-10-09"),
+      source_type = "newsroom",
+      provisional = TRUE,
+      notes = "Await formal Revenue Procedure; thresholds based on IR-2025-103 wording."
+    ),
     standard_deduction = list(
-      base = list(MFJ = 32300, SINGLE = 16150, MFS = 16150, HOH = 24250),
+      base = list(MFJ = 32200, SINGLE = 16100, MFS = 16100, HOH = 24150),
       add65 = list(MFJ = 1650, SINGLE = 2050, MFS = 1650, HOH = 2050)
     ),
-    niit_threshold = list(MFJ = 250000, SINGLE = 200000, MFS = 125000, HOH = 200000), # Not inflation-adjusted
+    niit_threshold = list(MFJ = 250000, SINGLE = 200000, MFS = 125000, HOH = 200000), # Statutory flat
     ordinary_brackets = list(
       MFJ = data.frame(
-        lower = c(0,     24526,  99726, 212501, 405901, 515451, 773001),
-        upper = c(24525, 99725, 212500, 405900, 515450, 773000, Inf),
+        lower = c(0,      24801, 100801, 211401, 403551, 512451, 768701),
+        upper = c(24800, 100800, 211400, 403550, 512450, 768700, Inf),
         rate  = c(0.10, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37)
       ),
       SINGLE = data.frame(
-        lower = c(0,     12276,  49851, 106276, 202926, 257651, 644226),
-        upper = c(12275, 49850, 106275, 202925, 257650, 644225, Inf),
+        lower = c(0,     12401,  50401, 105701, 201776, 256226, 640601),
+        upper = c(12400, 50400, 105700, 201775, 256225, 640600, Inf),
         rate  = c(0.10, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37)
       )
     ),
-    ltcg_brackets = list(
-      MFJ = data.frame(
-        lower = c(0, 99701, 619376),
-        upper = c(99700, 619375, Inf),
-        rate  = c(0.00, 0.15, 0.20)
-      ),
-      SINGLE = data.frame(
-        lower = c(0, 49851, 550101),
-        upper = c(49850, 550100, Inf),
-        rate  = c(0.00, 0.15, 0.20)
+    # LTCG thresholds for 2026 not explicitly in excerpt; keep provisional inflation from 2025 as placeholder
+    ltcg_brackets = {
+      lt_2025 <- .get_tables_2025()$ltcg_brackets
+      inflate_brackets <- function(df) {
+        # Simple approximate inflation using ratio of MFJ first ordinary bracket upper between 2025->2026
+        infl <- (24800)/(23850) # approx 4.0% including OBBB adjustments
+        df$lower <- round(df$lower * infl)
+        df$upper <- ifelse(is.finite(df$upper), round(df$upper * infl), Inf)
+        df
+      }
+      list(
+        MFJ = inflate_brackets(lt_2025$MFJ),
+        SINGLE = inflate_brackets(lt_2025$SINGLE)
       )
-    ),
-    va_standard_deduction = list(MFJ = 18000, SINGLE = 9000) # Estimated VA deduction
+    },
+    va_standard_deduction = list(MFJ = 18000, SINGLE = 9000) # Placeholder; confirm against VA release
   )
 }
 
 .get_tables_2025 <- function() {
   list(
+    metadata = list(
+      tax_year = 2025,
+      source_url = "(OBBB) Internal adjustments – awaiting Rev Proc (example)",
+      publication_date = as.Date("2024-11-15"),
+      source_type = "internal_compiled",
+      provisional = TRUE,
+      notes = "2025 values include OBBB adjustments per IRS newsroom; replace with Rev. Proc when published."
+    ),
     standard_deduction = list(
       base = list(MFJ = 31500, SINGLE = 15750, MFS = 15750, HOH = 23625),
       add65 = list(MFJ = 1600, SINGLE = 2000, MFS = 1600, HOH = 2000)
@@ -100,6 +119,14 @@ normalize_filing_status <- function(x) {
   # LTCG brackets: MFJ 0% up to 94,050; 15% up to 583,750; SINGLE 0% up to 47,025; 15% up to 518,900.
   # https://www.irs.gov/filing/federal-income-tax-rates-and-brackets
   list(
+    metadata = list(
+      tax_year = 2024,
+      source_url = "https://www.irs.gov/filing/federal-income-tax-rates-and-brackets",
+      publication_date = as.Date("2023-11-09"),
+      source_type = "rev_proc",
+      provisional = FALSE,
+      notes = "Authoritative Rev. Proc. 2023-34 thresholds."
+    ),
     standard_deduction = list(
       base = list(MFJ = 29200, SINGLE = 14600, MFS = 14600, HOH = 21900),
       add65 = list(MFJ = 1550, SINGLE = 1950, MFS = 1550, HOH = 1950)
@@ -155,6 +182,14 @@ inflate_tax_tables <- function(base_tables, inflation_rate, years_forward) {
   }
   
   list(
+    metadata = modifyList(base_tables$metadata, list(
+      projected_from = base_tables$metadata$tax_year,
+      tax_year = base_tables$metadata$tax_year + years_forward,
+      provisional = TRUE,
+      projection_method = "uniform_inflation",
+      inflation_rate = inflation_rate,
+      notes = paste0("Inflated from ", base_tables$metadata$tax_year, " using rate ", inflation_rate)
+    )),
     standard_deduction = list(
       base = inflate_list(base_tables$standard_deduction$base),
       add65 = inflate_list(base_tables$standard_deduction$add65)
@@ -167,19 +202,33 @@ inflate_tax_tables <- function(base_tables, inflation_rate, years_forward) {
 }
 
 # Public accessor with inflation projection for years beyond 2026
-get_tax_tables <- function(tax_year, default_inflation_rate = 0.028) {
-  if (tax_year == 2026) return(.get_tables_2026())
-  if (tax_year == 2025) return(.get_tables_2025())
+get_tax_tables <- function(tax_year, default_inflation_rate = 0.028, use_provisional = TRUE) {
+  # Authoritative years
   if (tax_year == 2024) return(.get_tables_2024())
-  
-  # For years > 2026, project from 2026 tables using default inflation rate
+  # 2025 & 2026 currently provisional; require opt-in
+  if (tax_year %in% c(2025, 2026)) {
+    if (!use_provisional) {
+      # Fallback: inflate 2024 authoritative forward
+      base <- .get_tables_2024()
+      years_forward <- tax_year - 2024
+      return(inflate_tax_tables(base, default_inflation_rate, years_forward))
+    }
+    return(if (tax_year == 2025) .get_tables_2025() else .get_tables_2026())
+  }
   if (tax_year > 2026) {
-    base <- .get_tables_2026()
-    years_forward <- tax_year - 2026
+    base <- if (use_provisional) .get_tables_2026() else .get_tables_2024()
+    years_forward <- tax_year - base$metadata$tax_year
     return(inflate_tax_tables(base, default_inflation_rate, years_forward))
   }
-  
-  stop("Unsupported tax_year: ", tax_year, " (only 2024, 2025, 2026+ supported)")
+  stop("Unsupported tax_year: ", tax_year, " (supported >= 2024)")
+}
+
+#' Retrieve metadata for a tax year
+tax_table_metadata <- function(tax_year, ...) {
+  tt <- get_tax_tables(tax_year, ...)
+  md <- tt$metadata
+  if (is.null(md)) stop("Metadata missing for tax_year ", tax_year)
+  md
 }
 
 # --- Parameterized helpers ---------------------------------------------------
