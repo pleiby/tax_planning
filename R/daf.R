@@ -1,4 +1,8 @@
-# DAF-related functions extracted from Rmd for test reuse
+#' @title Donor-Advised Fund (DAF) Analysis Functions
+#' @description Functions for analyzing tax benefits of DAF contributions combined with Roth conversions.
+#' Models cash gifts, appreciated stock donations, and avoided capital gains tax.
+#' @name daf
+NULL
 
 # Silence NSE notes from dplyr/tidyr
 utils::globalVariables(c(
@@ -9,13 +13,14 @@ utils::globalVariables(c(
   "total_tax_all", "incremental_tax_vs_baseline"
 ))
 
-#' Marginal LTCG rate approximation
-#' @param tax_year Integer tax year
-#' @param total_taxable_income Total taxable income
+#' Calculate marginal long-term capital gains tax rate
+#' @description Approximates marginal LTCG rate by computing tax with and without $1 additional gain.
+#' @param tax_year Tax year for rate schedule lookup
+#' @param total_taxable_income Total taxable income including capital gains
 #' @param ltcg_amt Long-term capital gains amount
-#' @param filing_status Filing status code
-#' @return Approximate marginal LTCG rate (0–0.20)
-
+#' @param filing_status Filing status code (MFJ, SINGLE, MFS, HOH)
+#' @return Marginal LTCG rate (0, 0.15, or 0.20)
+#' @keywords internal
 marginal_ltcg_rate <- function(tax_year, total_taxable_income, ltcg_amt, filing_status) {
   base_tax <- ltcg_tax(tax_year, total_taxable_income, ltcg_amt, filing_status)
   plus_tax <- ltcg_tax(tax_year, total_taxable_income + 1, ltcg_amt + 1, filing_status)
@@ -23,17 +28,20 @@ marginal_ltcg_rate <- function(tax_year, total_taxable_income, ltcg_amt, filing_
   max(0, min(0.20, rate))
 }
 
-#' Run DAF + conversion grid and compute avoided taxes
-#' @param baseline_inputs Baseline inputs list
-#' @param conv_seq Sequence of Roth conversion amounts
-#' @param daf_cash_seq Sequence of DAF cash gifts
-#' @param daf_stock_fmv_seq Sequence of DAF appreciated stock FMV gifts
-#' @param daf_stock_basis Basis for donated stock (constant across grid)
+#' Generate grid of DAF and Roth conversion scenarios with tax calculations
+#' @description Creates Cartesian product of conversion amounts, cash gifts, and stock gifts.
+#' Computes total tax for each scenario including avoided capital gains from stock donations.
+#' @param baseline_inputs List with static annual inputs (wages, pensions, ss_benefits, etc.)
+#' @param conv_seq Numeric vector of Roth conversion amounts to test
+#' @param daf_cash_seq Numeric vector of DAF cash contribution amounts
+#' @param daf_stock_fmv_seq Numeric vector of DAF appreciated stock fair market values
+#' @param daf_stock_basis Cost basis of donated stock (constant across grid)
 #' @param filing_status Filing status code
 #' @param age_primary Age of primary taxpayer
-#' @param age_spouse Age of spouse
-#' @param tax_year Integer tax year
-#' @return Tibble with grid results and avoided tax components
+#' @param age_spouse Age of spouse (NA if not applicable)
+#' @param tax_year Tax year for rate schedule lookups
+#' @return Tibble with one row per scenario, including tax components and avoided tax calculations
+#' @export
 run_daf_conversion_grid <- function(baseline_inputs,
                                     conv_seq,
                                     daf_cash_seq,
@@ -121,9 +129,12 @@ run_daf_conversion_grid <- function(baseline_inputs,
   results
 }
 
-#' Heatmap of incremental tax vs baseline for DAF offsets
-#' @param daf_results Tibble returned from `run_daf_conversion_grid`
-#' @return ggplot object
+#' Create heatmap visualization of DAF tax benefits
+#' @description Generates ggplot2 heatmap showing incremental tax relative to baseline scenario.
+#' Useful for identifying optimal DAF contribution and Roth conversion combinations.
+#' @param daf_results Tibble returned from `run_daf_conversion_grid()`
+#' @return ggplot2 object with roth_conversion on x-axis, daf_stock_fmv on y-axis, and tax delta as fill
+#' @export
 plot_daf_offset_heatmap <- function(daf_results) {
   df <- daf_results %>% dplyr::filter(roth_conversion > 0)
   ggplot2::ggplot(df, ggplot2::aes(x = roth_conversion/1000, y = daf_stock_fmv/1000, fill = incremental_tax_vs_baseline)) +

@@ -1,4 +1,8 @@
-# Core scenario engine functions extracted from Rmd for reuse in tests
+#' @title Tax Scenario Engine
+#' @description Core tax calculation functions for single-year scenario analysis.
+#' Computes federal income tax, NIIT, state (VA) tax, IRMAA surcharges, and Social Security taxation.
+#' @name scenario_engine
+NULL
 
 # Silence NSE notes from dplyr/tidyr
 utils::globalVariables(c(
@@ -9,6 +13,10 @@ utils::globalVariables(c(
   "irmaa_cost"
 ))
 
+#' Normalize filing status to canonical codes
+#' @param x Character vector of filing status values
+#' @return Normalized character vector (MFJ, SINGLE, MFS, or HOH)
+#' @keywords internal
 normalize_filing_status <- function(x) {
   x <- trimws(toupper(x))
   valid_filing_status <- c("MFJ", "SINGLE", "MFS", "HOH")
@@ -19,6 +27,14 @@ normalize_filing_status <- function(x) {
   x
 }
 
+#' Calculate taxable portion of Social Security benefits
+#' @description Implements the two-tier provisional income formula from IRS Publication 915.
+#' Up to 50% of benefits are taxable below the second threshold, up to 85% above it.
+#' @param ss_benefits Total Social Security benefits received
+#' @param other_income Sum of wages, pensions, IRA distributions, conversions, capital gains, etc.
+#' @param filing_status Filing status code (MFJ, SINGLE, MFS, HOH)
+#' @return Taxable Social Security amount (0 to 0.85 * ss_benefits)
+#' @keywords internal
 taxable_ss <- function(ss_benefits, other_income, filing_status) {
   if (ss_benefits <= 0) return(0)
   provisional <- other_income + 0.5 * ss_benefits
@@ -38,12 +54,27 @@ taxable_ss <- function(ss_benefits, other_income, filing_status) {
   }
 }
 
+#' Calculate charitable contribution deduction subject to AGI limits
+#' @description Cash donations are limited to 60% of AGI; appreciated stock to 30% of AGI.
+#' @param agi Adjusted gross income
+#' @param cash_gift Cash donation amount
+#' @param stock_gift Fair market value of donated appreciated stock
+#' @return List with ded_cash, ded_stock, and total deductible amount
+#' @keywords internal
 charitable_deduction <- function(agi, cash_gift, stock_gift) {
   ded_cash  <- min(cash_gift, 0.60 * agi)
   ded_stock <- min(stock_gift, 0.30 * agi)
   list(ded_cash = ded_cash, ded_stock = ded_stock, total = ded_cash + ded_stock)
 }
 
+#' Compute Virginia state income tax
+#' @description Calculates VA tax using graduated rates (2%, 3%, 5%, 5.75%) after standard deduction.
+#' VA base income excludes taxable Social Security.
+#' @param va_base_income AGI minus taxable Social Security
+#' @param filing_status Filing status code
+#' @param tax_year Tax year for standard deduction lookup
+#' @return VA income tax liability
+#' @keywords internal
 va_tax <- function(va_base_income, filing_status, tax_year) {
   va_taxable <- max(0, va_base_income - va_standard_deduction_for(tax_year, filing_status))
   if (va_taxable <= 0) return(0)
@@ -55,6 +86,14 @@ va_tax <- function(va_base_income, filing_status, tax_year) {
   tax + remaining * 0.0575
 }
 
+#' Calculate VA senior tax exemption bonus
+#' @description Virginia allows $6,000 additional deduction per person age 65+ if AGI below threshold.
+#' @param agi Adjusted gross income
+#' @param filing_status Filing status code
+#' @param age_primary Age of primary taxpayer
+#' @param age_spouse Age of spouse (NA if not applicable)
+#' @return Total senior bonus deduction (0, 6000, or 12000)
+#' @keywords internal
 calc_senior_bonus <- function(agi, filing_status, age_primary, age_spouse) {
   n_65 <- 0L
   if (!is.na(age_primary) && age_primary >= 65) n_65 <- n_65 + 1L
@@ -70,6 +109,11 @@ calc_senior_bonus <- function(agi, filing_status, age_primary, age_spouse) {
   6000 * n_65
 }
 
+#' Get 2025 IRMAA surcharge table
+#' @description Returns Medicare Part B and D surcharge tiers based on MAGI thresholds.
+#' @param filing_status Filing status code
+#' @return Tibble with lower_magi, upper_magi, annual_surcharge_per_person columns
+#' @keywords internal
 irmaa_base_table_2025 <- function(filing_status) {
   fs <- normalize_filing_status(filing_status)
   if (fs == "MFJ") {
@@ -125,6 +169,28 @@ niit_tax <- function(magi, investment_income, filing_status, tax_year) {
   0.038 * min(investment_income, magi - thr)
 }
 
+#' Comprehensive single-year tax scenario calculation
+#' @description Main workhorse function that computes all federal, state, and Medicare taxes for a given scenario.
+#' Handles Social Security taxation, charitable deductions, itemized vs. standard deduction, NIIT, and IRMAA.
+#' @param wages W-2 wage income
+#' @param pensions Pension and annuity income
+#' @param ira_distrib Traditional IRA distributions (excluding Roth conversions)
+#' @param roth_conversion Roth conversion amount for the year
+#' @param other_income Other taxable income
+#' @param ltcg Long-term capital gains
+#' @param ss_benefits Total Social Security benefits (before taxation calculation)
+#' @param tax_exempt_interest Municipal bond interest (affects IRMAA MAGI)
+#' @param salt_paid State and local taxes paid (itemized deduction)
+#' @param mortgage_int Mortgage interest (itemized deduction)
+#' @param other_itemized Other itemized deductions
+#' @param cash_charity Cash charitable gifts
+#' @param stock_charity Fair market value of donated appreciated stock
+#' @param filing_status Filing status code (MFJ, SINGLE, MFS, HOH)
+#' @param age_primary Age of primary taxpayer
+#' @param age_spouse Age of spouse (NA if not applicable)
+#' @param tax_year Tax year for rate schedule and threshold lookups
+#' @return Tibble with AGI, MAGI, tax components, and total tax liability
+#' @export
 scenario_tax <- function(
   wages, pensions, ira_distrib, roth_conversion,
   other_income, ltcg, ss_benefits,
@@ -173,7 +239,17 @@ scenario_tax <- function(
   )
 }
 
-# Sweep over conversion amounts and compute IRMAA cliffs
+#' Run Roth conversion sweep analysis
+#' @description Tests a sequence of conversion amounts against baseline inputs to identify IRMAA cliffs,
+#' marginal tax rates, and optimal conversion zones.
+#' @param baseline_inputs List containing static annual inputs (wages, pensions, ss_benefits, etc.)
+#' @param conv_seq Numeric vector of Roth conversion amounts to test
+#' @param filing_status Filing status code
+#' @param age_primary Age of primary taxpayer
+#' @param age_spouse Age of spouse (NA if not applicable)
+#' @param tax_year Tax year for rate schedule lookups
+#' @return Tibble with one row per conversion amount, including all tax components
+#' @export
 run_conversion_sweep <- function(baseline_inputs,
                                  conv_seq,
                                  filing_status,
