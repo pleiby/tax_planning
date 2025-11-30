@@ -14,6 +14,49 @@ normalize_filing_status <- function(x) {
 # --- Tax table repository ----------------------------------------------------
 # Extend these with authoritative sources as you add years.
 
+.get_tables_2026 <- function() {
+  # 2026 tax year — PROVISIONAL values
+  # Source: IRS Newsroom, "IRS releases tax inflation adjustments for tax year 2026
+  # including amendments from the One Big Beautiful Bill", Oct 9, 2025.
+  # Use these values until the formal Revenue Procedure is published; update when finalized.
+  # Standard deduction (provisional): MFJ 32,300; Single/MFS 16,150; HOH 24,250
+  # Additional over 65 (provisional): MFJ each 1,650; Single/HoH/MFS 2,050
+  # Ordinary income brackets reflect ~2.8% inflation adjustment (provisional thresholds).
+  # LTCG brackets (provisional): MFJ 0% up to 99,700; 15% up to 619,375; SINGLE 0% up to 49,850; 15% up to 550,100
+  list(
+    standard_deduction = list(
+      base = list(MFJ = 32300, SINGLE = 16150, MFS = 16150, HOH = 24250),
+      add65 = list(MFJ = 1650, SINGLE = 2050, MFS = 1650, HOH = 2050)
+    ),
+    niit_threshold = list(MFJ = 250000, SINGLE = 200000, MFS = 125000, HOH = 200000), # Not inflation-adjusted
+    ordinary_brackets = list(
+      MFJ = data.frame(
+        lower = c(0,     24526,  99726, 212501, 405901, 515451, 773001),
+        upper = c(24525, 99725, 212500, 405900, 515450, 773000, Inf),
+        rate  = c(0.10, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37)
+      ),
+      SINGLE = data.frame(
+        lower = c(0,     12276,  49851, 106276, 202926, 257651, 644226),
+        upper = c(12275, 49850, 106275, 202925, 257650, 644225, Inf),
+        rate  = c(0.10, 0.12, 0.22, 0.24, 0.32, 0.35, 0.37)
+      )
+    ),
+    ltcg_brackets = list(
+      MFJ = data.frame(
+        lower = c(0, 99701, 619376),
+        upper = c(99700, 619375, Inf),
+        rate  = c(0.00, 0.15, 0.20)
+      ),
+      SINGLE = data.frame(
+        lower = c(0, 49851, 550101),
+        upper = c(49850, 550100, Inf),
+        rate  = c(0.00, 0.15, 0.20)
+      )
+    ),
+    va_standard_deduction = list(MFJ = 18000, SINGLE = 9000) # Estimated VA deduction
+  )
+}
+
 .get_tables_2025 <- function() {
   list(
     standard_deduction = list(
@@ -55,6 +98,7 @@ normalize_filing_status <- function(x) {
   # Additional over 65: MFJ each 1,550; Single/HoH/MFS 1,950
   # Ordinary income brackets (lower bounds) reflect published ranges.
   # LTCG brackets: MFJ 0% up to 94,050; 15% up to 583,750; SINGLE 0% up to 47,025; 15% up to 518,900.
+  # https://www.irs.gov/filing/federal-income-tax-rates-and-brackets
   list(
     standard_deduction = list(
       base = list(MFJ = 29200, SINGLE = 14600, MFS = 14600, HOH = 21900),
@@ -89,11 +133,53 @@ normalize_filing_status <- function(x) {
   )
 }
 
-# Public accessor
-get_tax_tables <- function(tax_year) {
+#' Inflate tax table values by a uniform rate
+#' 
+#' @param base_tables Tax table list from a known year
+#' @param inflation_rate Annual inflation rate (e.g., 0.028 for 2.8%)
+#' @param years_forward Number of years to project forward
+#' @return Inflated tax table list
+inflate_tax_tables <- function(base_tables, inflation_rate, years_forward) {
+  factor <- (1 + inflation_rate) ^ years_forward
+  
+  # Helper to inflate bracket boundaries (round to nearest dollar)
+  inflate_brackets <- function(df) {
+    df$lower <- round(df$lower * factor)
+    df$upper <- ifelse(is.finite(df$upper), round(df$upper * factor), Inf)
+    df
+  }
+  
+  # Helper to inflate scalar values
+  inflate_list <- function(lst) {
+    lapply(lst, function(x) if (is.numeric(x)) round(x * factor) else x)
+  }
+  
+  list(
+    standard_deduction = list(
+      base = inflate_list(base_tables$standard_deduction$base),
+      add65 = inflate_list(base_tables$standard_deduction$add65)
+    ),
+    niit_threshold = base_tables$niit_threshold, # NIIT thresholds are NOT inflation-adjusted by statute
+    ordinary_brackets = lapply(base_tables$ordinary_brackets, inflate_brackets),
+    ltcg_brackets = lapply(base_tables$ltcg_brackets, inflate_brackets),
+    va_standard_deduction = inflate_list(base_tables$va_standard_deduction)
+  )
+}
+
+# Public accessor with inflation projection for years beyond 2026
+get_tax_tables <- function(tax_year, default_inflation_rate = 0.028) {
+  if (tax_year == 2026) return(.get_tables_2026())
   if (tax_year == 2025) return(.get_tables_2025())
   if (tax_year == 2024) return(.get_tables_2024())
-  stop("Unsupported tax_year: ", tax_year)
+  
+  # For years > 2026, project from 2026 tables using default inflation rate
+  if (tax_year > 2026) {
+    base <- .get_tables_2026()
+    years_forward <- tax_year - 2026
+    return(inflate_tax_tables(base, default_inflation_rate, years_forward))
+  }
+  
+  stop("Unsupported tax_year: ", tax_year, " (only 2024, 2025, 2026+ supported)")
 }
 
 # --- Parameterized helpers ---------------------------------------------------
