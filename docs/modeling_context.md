@@ -9,9 +9,10 @@ Build a flexible tax modeling engine to analyze Roth conversions, charitable gif
 
 |Component|Status|
 |---|---|
-|Federal ordinary tax|Implemented (2025 brackets)|
+|Federal ordinary tax|Implemented (2024/2025/2026 provisional)|
 |LTCG tax|Correct stacking logic in place|
 |NIIT|Implemented with correct MAGI definition|
+|Alternative Minimum Tax (AMT)|Planned|
 |Virginia state tax|Implemented using bracket logic|
 |Social Security taxation|Using provisional income (Pub 915-like)|
 |Standard vs itemized|Correct, includes senior bonus deduction|
@@ -126,15 +127,17 @@ In `test_harness.R`:
 3. ✅ Replace IRMAA tables with CMS Part B & D surcharges (MFJ + SINGLE) + projection helper.
 4. ✅ Implement DAF gift sweep: `run_daf_conversion_grid()` with heatmap/contour plotting.
 5. ✅ Add RMD + multiyear engine (Uniform Lifetime Table + balance evolution).
-6. 🔄 Add 2026+ tax brackets and inflation projection for future years.
-7. 🔄 IRA differential growth assumptions per asset mix.
-8. 🔄 Strategy optimizer (minimize cumulative tax or IRMAA exposure).
-9. 🔄 Export comparison CSV for external validation.
-10. Vectorize tax-exempt interest to show IRMAA threshold movement.
-11. Refine senior bonus phase-out (progressive reduction model).
-12. ✅ Move tests to structured `testthat` harness; CI-ready.
-13. Encode OBBB SALT cap & phase-down logic.
-14. ✅ Add roxygen docs for all exported functions; optional pkgdown site.
+6. ✅ Add 2026+ tax brackets and inflation projection for future years.
+7. ✅ Complete roxygen2 docs for all R/ modules.
+8. 🔄 IRA differential growth assumptions per asset mix.
+9. 🔄 Strategy optimizer (minimize cumulative tax or IRMAA exposure).
+10. 🔄 Export comparison CSV for external validation.
+11. 🔄 Alternative Minimum Tax (AMT) calculation with exemption phase-out.
+12. Vectorize tax-exempt interest to show IRMAA threshold movement.
+13. Refine senior bonus phase-out (progressive reduction model).
+14. ✅ Move tests to structured `testthat` harness; CI-ready.
+15. Encode OBBB SALT cap & phase-down logic (currently simple input).
+16. ✅ Add tax table metadata and data integrity controls.
 
 ---
 
