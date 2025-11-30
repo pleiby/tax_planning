@@ -1,5 +1,17 @@
 # Tax Planning — Roth Conversion + DAF (2024/2025)
 
+## ⚠️ DISCLAIMER
+
+**NOT FINANCIAL, TAX, OR INVESTMENT ADVICE**: This software is provided for educational and research purposes only. The authors are not certified public accountants (CPAs), certified financial planners (CFPs), tax professionals, or investment advisors. This tool does not constitute professional financial, tax, legal, or investment advice.
+
+**No Warranty**: This software is provided "as is" without warranty of any kind, express or implied. Tax laws are complex, subject to change, and may not be accurately reflected in this model. The authors assume no liability for any errors, omissions, or consequences arising from the use of this software.
+
+**Consult Professionals**: Before making any financial, tax, or investment decisions, consult with qualified professionals (CPA, CFP, tax attorney, etc.) who can evaluate your specific circumstances.
+
+**Use at Your Own Risk**: By using this software, you acknowledge that you are solely responsible for any decisions made based on its output.
+
+---
+
 ## Overview
 
 - Single-year tax modeling for Roth conversions, DAF gifting, IRMAA, NIIT, and Virginia tax.

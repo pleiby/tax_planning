@@ -1,0 +1,30 @@
+destination: docs
+url: https://paulleiby.github.io/tax_planning
+template:
+  bootstrap: 5
+  bootswatch: flatly
+reference:
+  - title: Core Engine
+    contents:
+      - scenario_engine
+      - scenario_tax
+      - run_conversion_sweep
+  - title: DAF
+    contents:
+      - daf
+      - run_daf_conversion_grid
+      - plot_daf_offset_heatmap
+  - title: Multi-Year
+    contents:
+      - compute_rmd_factor
+      - simulate_multi_year
+  - title: Tax Tables
+    contents:
+      - get_tax_tables
+      - inflate_tax_tables
+      - tax_table_metadata
+      - standard_deduction
+      - federal_ordinary_tax
+      - ltcg_tax
+      - niit_threshold_for
+      - va_standard_deduction_for

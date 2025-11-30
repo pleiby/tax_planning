@@ -1,0 +1,24 @@
+Package: taxplanning
+Title: Tax Planning Models (Educational Use Only)
+Version: 0.0.0.9000
+Authors@R: person("Paul", "Leiby", email = "pleiby@gmail.com", role = c("aut", "cre"))
+Description: Educational tools for exploring Roth conversions, donor-advised fund modeling,
+    multi-year simulation, IRMAA impacts, and year-aware tax tables. NOT FINANCIAL OR TAX ADVICE.
+    Authors are not CPAs, CFPs, or financial advisors. Consult qualified professionals before
+    making financial decisions. Use at your own risk.
+License: GPL-3
+Type: Package
+Encoding: UTF-8
+LazyData: true
+Depends: R (>= 4.0.0)
+Imports:
+    dplyr,
+    tibble,
+    tidyr,
+    ggplot2
+Suggests:
+    testthat
+Roxygen: list(markdown = TRUE)
+RoxygenNote: 7.3.1
+URL: https://paulleiby.github.io/tax_planning
+BugReports: https://github.com/paulleiby/tax_planning/issues
