@@ -1,0 +1,153 @@
+---
+title: "Portfolio-Aware Tax Planning: Multi-Year, Glide Paths, and Withdrawals"
+author: "Tax Planning Toolkit"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    toc_depth: 2
+vignette: >
+  %\VignetteIndexEntry{Portfolio-Aware Tax Planning: Multi-Year, Glide Paths, and Withdrawals}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>")
+library(taxplanning)
+library(ggplot2)
+```
+
+# Overview
+
+This vignette demonstrates:
+- Multi-year simulation with asset-mix derived growth rates
+- Glide path vs static allocation comparisons
+- Withdrawal strategies (fixed %, floor/ceiling, RMD-only)
+- Tax metrics including incremental conversion tax and total tax
+
+Disclaimer: This is educational modeling, not financial or tax advice.
+
+# Inputs
+
+```{r}
+baseline_inputs <- list(
+  wages = 0,
+  pensions = 30000,
+  ira_distrib = 0,
+  other_income = 0,
+  ltcg = 0,
+  ss_benefits = 40000,
+  tax_exempt_interest = 0,
+  salt_paid = 10000,
+  mortgage_int = 0,
+  other_itemized = 0,
+  cash_charity = 2000,
+  stock_charity = 0
+)
+
+asset_returns <- c(stocks = 0.08, bonds = 0.03, cash = 0.01)
+static_trad_mix <- c(stocks = 0.60, bonds = 0.30, cash = 0.10)
+static_roth_mix <- c(stocks = 0.80, bonds = 0.15, cash = 0.05)
+
+glide <- list(
+  c(stocks = 0.60, bonds = 0.30, cash = 0.10),
+  c(stocks = 0.55, bonds = 0.35, cash = 0.10),
+  c(stocks = 0.50, bonds = 0.40, cash = 0.10),
+  c(stocks = 0.45, bonds = 0.45, cash = 0.10),
+  c(stocks = 0.42, bonds = 0.48, cash = 0.10)
+)
+```
+
+# Runs: Static vs Glide Path
+
+```{r}
+years <- 5
+conv_sched <- rep(50000, years)
+
+sim_static <- simulate_multi_year(
+  baseline_inputs = baseline_inputs,
+  years = years,
+  start_year = 2025,
+  filing_status = "MFJ",
+  age_primary = 72,
+  age_spouse = 70,
+  trad_ira_start = 600000,
+  roth_start = 150000,
+  conversion_schedule = conv_sched,
+  asset_expected_returns = asset_returns,
+  trad_asset_mix = static_trad_mix,
+  roth_asset_mix = static_roth_mix,
+  inflation_rate = 0.02
+)
+
+sim_glide <- simulate_multi_year(
+  baseline_inputs = baseline_inputs,
+  years = years,
+  start_year = 2025,
+  filing_status = "MFJ",
+  age_primary = 72,
+  age_spouse = 70,
+  trad_ira_start = 600000,
+  roth_start = 150000,
+  conversion_schedule = conv_sched,
+  asset_expected_returns = asset_returns,
+  trad_mix_schedule = glide,
+  roth_mix_schedule = glide,
+  inflation_rate = 0.02
+)
+
+sim_static$plan <- "Static"
+sim_glide$plan  <- "Glide"
+sim_all <- rbind(sim_static, sim_glide)
+```
+
+# Graphics: Balances Over Time
+
+```{r}
+GG <- ggplot(sim_all, aes(x = tax_year, color = plan))
+GG + geom_line(aes(y = trad_end)) + geom_point(aes(y = trad_end)) +
+  labs(title = "Traditional IRA Balance Over Time", y = "Trad IRA End Balance", x = "Tax Year")
+
+GG + geom_line(aes(y = roth_end)) + geom_point(aes(y = roth_end)) +
+  labs(title = "Roth IRA Balance Over Time", y = "Roth End Balance", x = "Tax Year")
+```
+
+# Graphics: Applied Growth Rates
+
+```{r}
+GG + geom_line(aes(y = growth_trad_applied)) + geom_point(aes(y = growth_trad_applied)) +
+  labs(title = "Applied Growth (Traditional)", y = "Growth Rate", x = "Tax Year")
+
+GG + geom_line(aes(y = growth_roth_applied)) + geom_point(aes(y = growth_roth_applied)) +
+  labs(title = "Applied Growth (Roth)", y = "Growth Rate", x = "Tax Year")
+```
+
+# Graphics: Taxes Over Time
+
+```{r}
+GG + geom_line(aes(y = total_tax_all)) + geom_point(aes(y = total_tax_all)) +
+  labs(title = "Total Tax Over Time", y = "Total Tax", x = "Tax Year")
+```
+
+# Withdrawal Strategies Demo
+
+```{r}
+start_total <- 600000 + 150000
+fixed_spend <- fixed_percentage_spend(start_total, rate = 0.04)
+fc_spend <- floor_ceiling_spend(last_spend = 45000, inflation_rate = 0.03, floor_pct = -0.10, ceil_pct = 0.10)
+
+w_order <- naive_withdrawal_order(
+  target_spend = fixed_spend,
+  taxable_balance = 50000,
+  trad_balance = sim_static$trad_start[1],
+  roth_balance = sim_static$roth_start[1],
+  rmd = sim_static$rmd[1]
+)
+w_order
+```
+
+# Notes
+
+- Static vs glide showcases de-risking impact on applied growth and balances.
+- Taxes reflect incremental conversion amounts and bracket/threshold movement.
+- Withdrawal strategy outputs are illustrative placeholders; a tax-aware optimizer is planned.

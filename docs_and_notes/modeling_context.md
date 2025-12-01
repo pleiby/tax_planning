@@ -1,4 +1,4 @@
-#### 📘 Modeling Context — Roth Conversion + DAF Planning
+# 📘 Modeling Context — Roth Conversion + DAF Planning
 
 **Goal**  
 Build a flexible tax modeling engine to analyze Roth conversions, charitable gifting (DAF), and IRMAA impacts — including marginal effective tax rates and IRMAA cliffs — for single-year and multi-year planning.
@@ -208,6 +208,7 @@ The multi-year simulation engine (`R/multi_year_engine.R`) provides comprehensiv
 The tax engine increasingly interfaces with investment and retirement planning decisions (asset allocation, withdrawal sequencing, guardrails). A phased approach ensures correctness and extensibility.
 
 #### Phase Overview
+
 | Phase | Focus | Deliverables |
 |-------|-------|--------------|
 |1|Deterministic asset-mix growth|`simulate_multi_year` asset mix + expected returns; per-year applied growth columns|
@@ -219,6 +220,7 @@ The tax engine increasingly interfaces with investment and retirement planning d
 |7|Reporting / Dashboard|HTML/Shiny summary with charts (spend trajectory, balances, tax breakdown, risk bands)|
 
 #### Core Design Principles
+
 - Separation of concerns: portfolio evolution calculates growth; tax engine remains purely income→tax.
 - Deterministic first, then stochastic (enforce identical outputs for seed=123 across runs).
 - Backward compatibility: default arguments reproduce legacy scalar growth behavior.
@@ -227,9 +229,11 @@ The tax engine increasingly interfaces with investment and retirement planning d
 - Auditability: attach metadata (version, seed, inflation assumptions) to multi-path summaries.
 
 #### Portfolio Modeling (Future)
+
 `portfolio_state` (list or S3): balances, asset_mix, expected_return, volatility (optional), beta (optional), expense_ratio.
 
 `portfolio_params` will eventually include:
+
 - `assets` tibble: asset, expected_return, volatility, beta, expense_ratio
 - `correlation_matrix`: symmetric matrix for multivariate shocks
 - `mode`: "deterministic" | "stochastic"
@@ -238,9 +242,11 @@ The tax engine increasingly interfaces with investment and retirement planning d
 Helper: `derive_growth_rate(mix, assets, inflation_rate=NULL, fee_rate=NULL)` returns net annual growth.
 
 #### Withdrawal Strategy Abstractions (Planned)
+
 `withdraw_strategy(year_index, portfolio_state, context)` → list(trad_withdraw, roth_withdraw, taxable_withdraw, notes)
 
 Strategies:
+
 - Fixed percentage (e.g. 4% of total start-of-year balance)
 - Guardrails (Guyton-Klinger style with upper/lower bands)
 - Floor/Ceiling inflation-adjusted targets
@@ -248,6 +254,7 @@ Strategies:
 - Tax-aware ordering (optimize marginal tax + IRMAA cliff avoidance)
 
 #### Success Metrics (Phase 5)
+
 | Metric | Definition |
 |--------|------------|
 |Probability of ruin|Share of Monte Carlo paths with balances below threshold before horizon|
@@ -257,15 +264,18 @@ Strategies:
 |Effective conversion tax|Incremental tax / conversion amount averaged across years|
 
 #### Optimization Concepts (Phase 6)
+
 Objective candidates: minimize present value of taxes + weighted IRMAA costs – risk penalties, subject to spend floor.
 Potential methods: grid search for small schedules; heuristic local search; dynamic programming (state: age, balances, tax bracket).
 
 #### Performance & Caching
+
 - Memoize tax results for identical income vectors (conversion / RMD permutations) in Monte Carlo loops.
 - Precompute bracket threshold inflation paths.
 - Vectorize IRMAA cliff detection.
 
 #### Data Contracts (Draft)
+
 - `TaxScenarioInput`: wages, pensions, ira_distrib, roth_conversion, etc.
 - `PortfolioState`: trad_balance, roth_balance, asset_mix_trad, asset_mix_roth.
 - `WithdrawalDecision`: amounts + rationale.
@@ -294,7 +304,6 @@ Time-varying asset allocations implemented via:
 - Test coverage: 140 tests passing including glide path validation
 
 Next incremental step: Phase 3 withdrawal strategy abstractions (fixed %, guardrails, RMD-only, floor-ceiling, tax-aware ordering).
-
 
 ---
 

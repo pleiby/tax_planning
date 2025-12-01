@@ -3,6 +3,7 @@
 ## Code Organization
 
 This project uses a modular R structure:
+
 - **`R/*.R`**: Reusable function modules (sourced by Rmd and tests)
 - **`*.Rmd`**: Narrative documents with demos and visualizations
 - **`tests/testthat/*.R`**: Automated behavioral tests
@@ -10,6 +11,7 @@ This project uses a modular R structure:
 ## Documentation Standards
 
 ### Function Documentation
+
 All exported functions use roxygen2-style comments:
 
 ```r
@@ -26,11 +28,13 @@ function_name <- function(param_name, another_param) {
 ```
 
 Generate help files with:
+
 ```r
 roxygen2::roxygenise()
 ```
 
 ### Code Style
+
 - Use `snake_case` for function and variable names
 - Prefer explicit `dplyr::` and `tibble::` namespacing in modules
 - Add `utils::globalVariables()` for dplyr NSE variables to silence R CMD check notes
@@ -39,18 +43,22 @@ roxygen2::roxygenise()
 ## Testing
 
 ### Running Tests
+
 ```sh
 Rscript -e 'testthat::test_dir("tests/testthat")'
 ```
 
 ### Writing Tests
+
 - **Behavioral tests**: Verify monotonicity, bounds, edge cases
 - **Snapshot tests**: Capture known-good numeric outputs for regression detection
 - Place tests in `tests/testthat/test_*.R`
 - Use descriptive test names: `test_that("NIIT applies only above threshold for MFJ", { ... })`
 
 ### Test Coverage
+
 Before submitting changes:
+
 1. Run all tests and ensure they pass
 2. Add tests for new tax logic or edge cases
 3. Update snapshots if intentional changes affect numeric outputs
@@ -58,12 +66,14 @@ Before submitting changes:
 ## R Markdown Documents
 
 ### Structure
+
 - **Setup chunk**: Source all required modules, set knitr options
 - **Narrative sections**: Explain tax rules, assumptions, and modeling choices
 - **Code chunks**: Demos, parameter definitions, sweeps, and plots
 - **Avoid duplication**: Don't redefine functions already in `R/` modules
 
 ### Rendering
+
 ```sh
 Rscript -e 'rmarkdown::render("roth_daf_model_2025.Rmd")'
 ```
@@ -71,6 +81,7 @@ Rscript -e 'rmarkdown::render("roth_daf_model_2025.Rmd")'
 ## Adding Tax Years
 
 1. Add new year's tables in `R/tax_tables.R`:
+
    ```r
    .get_tables_YYYY <- function() {
      list(
@@ -99,6 +110,7 @@ Rscript -e 'rmarkdown::render("roth_daf_model_2025.Rmd")'
 ## Questions?
 
 Open an issue or discussion for:
+
 - Clarifying tax rule interpretations
 - Proposing new modeling features
 - Reporting bugs or unexpected results

@@ -6,6 +6,7 @@
 #' Source: IRS Pub. 590-B (2024 values similar; factors adjusted minimally for demonstration)
 #' @param age Age of the account owner during the distribution year
 #' @return Life expectancy factor; RMD = prior_year_end_balance / factor
+#' @export
 compute_rmd_factor <- function(age) {
   # Subset of table for ages 73-90; extend as needed
   # Financial note: RMD (Required Minimum Distribution) is computed as
@@ -75,6 +76,7 @@ compute_rmd_factor <- function(age) {
 #'   inflation_rate = 0.02,
 #'   fee_rate = 0.001
 #' )
+#' @export
 simulate_multi_year <- function(baseline_inputs,
                                 years,
                                 start_year,

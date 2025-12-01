@@ -1,8 +1,9 @@
 pandoc: 3.6.3
 pkgdown: 2.1.3
 pkgdown_sha: ~
-articles: {}
-last_built: 2025-11-30T16:20Z
+articles:
+  portfolio_tax_planning: portfolio_tax_planning.html
+last_built: 2025-11-30T18:20Z
 urls:
   reference: https://paulleiby.github.io/tax_planning/reference
   article: https://paulleiby.github.io/tax_planning/articles

@@ -18,6 +18,13 @@ reference:
     contents:
       - compute_rmd_factor
       - simulate_multi_year
+  - title: Withdrawal Strategies
+    contents:
+      - fixed_percentage_spend
+      - floor_ceiling_spend
+      - rmd_only_withdrawal
+      - compute_guardrails_adjustment
+      - naive_withdrawal_order
   - title: Tax Tables
     contents:
       - get_tax_tables
