@@ -3,8 +3,14 @@
 .RData
 .Ruserdata
 
+# iOS system files
+.DS_Store
+
 # generated files
 *.html
+
+# Simulation outputs (keep directory structure, ignore CSVs)
+results/*.csv
 
 .Rhistory
 
