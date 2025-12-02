@@ -103,7 +103,7 @@ Rscript -e 'rmarkdown::render("roth_daf_model_2025.Rmd")'
 ## Git Workflow
 
 - Branch from `main` for new features or fixes
-- Commit messages: Start with verb ("Add", "Fix", "Update", "Refactor")
+- Commit messages: Start with verb ("Add", "Fix", "Update", "Refactor", "Feature")
 - Keep commits focused and atomic
 - Run tests before pushing
 

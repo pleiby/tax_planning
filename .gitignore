@@ -6,11 +6,16 @@
 # iOS system files
 .DS_Store
 
-# generated files
+# generated report files
 *.html
+
+# Generated documentation and site files
+docs/
 
 # Simulation outputs (keep directory structure, ignore CSVs)
 results/*.csv
 
 .Rhistory
 
+# Personal or Private Info
+/data/parameters_personal.R
