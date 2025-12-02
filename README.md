@@ -30,13 +30,43 @@
 - Rmd refactor to pass `tax_year` through the scenario engine and sweeps.
  - 2024 tables upgraded to IRS Rev. Proc. 2023-34 authoritative bracket + LTCG thresholds; VA standard deduction updated (validation vs commercial software planned).
 
-## Run Tests
+## Development Workflow
+
+### Package Development Operations
+
+When modifying R code in `R/`, use these `devtools` operations to keep the package in sync:
+
+```r
+# 1. Regenerate documentation and NAMESPACE after changing function signatures or roxygen comments
+devtools::document()
+
+# 2. Run test suite to catch regressions (192 tests)
+devtools::test()
+
+# 3. Install updated package locally so Rmd scripts see changes
+devtools::install()
+```
+
+**Typical workflow after editing code:**
+```r
+devtools::document()  # Update docs
+devtools::test()      # Verify no breakage
+devtools::install()   # Make changes available to analysis scripts
+```
+
+### Run Tests
 
 - Requires `testthat` (auto-installed in the command below).
-- Command:
+- Command (standalone):
 
 ```sh
 Rscript -e 'if (!requireNamespace("testthat", quietly=TRUE)) install.packages("testthat"); testthat::test_dir("tests/testthat")'
+```
+
+- Or use devtools:
+
+```r
+devtools::test()
 ```
 
 - Tests include:
@@ -45,14 +75,20 @@ Rscript -e 'if (!requireNamespace("testthat", quietly=TRUE)) install.packages("t
   - Ordinary tax monotonicity
   - Basic LTCG stacking non-negativity
   - Simple snapshot sanity for baseline-like scenario
+  - Multi-year engine behavior and withdrawal strategies
+  - DAF grid computations
+  - Asset mix-based growth rates
+  - Tax table metadata validation
 
-## Knit the R Markdown
+### Knit the R Markdown
 
 - Generates `roth_daf_model_2025.html`:
 
 ```sh
 Rscript -e 'rmarkdown::render("roth_daf_model_2025.Rmd")'
 ```
+
+**Note:** After changing package functions, run `devtools::install()` first so the Rmd sees the updated code.
 
 ## Code Organization
 
