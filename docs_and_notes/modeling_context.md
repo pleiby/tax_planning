@@ -51,6 +51,50 @@ In `test_harness.R`:
 
 ---
 
+## 📝 Code Quality Standards
+
+### Liberal Inline Comments Required
+
+**All code must include extensive explanatory comments** to make the tax and investment logic transparent and maintainable:
+
+1. **Tax Logic Comments**: Explain every tax calculation with references to IRS publications, tax law, or planning rationale
+   - Example: "Tax logic: RMDs are taxable distributions and cannot be converted to Roth"
+   - Include AGI/MAGI impacts, bracket interactions, IRMAA cliffs
+
+2. **Investment Logic Comments**: Document portfolio modeling assumptions and rationale
+   - Example: "Investment logic: Annual account growth modeled as weighted average of asset-class returns"
+   - Explain inflation adjustments, fee drag, real vs nominal returns
+
+3. **Financial Planning Context**: Clarify why each step matters for retirement planning
+   - Example: "Financial note: Roth conversions move dollars from tax-deferred to tax-free"
+   - Explain conversion timing, withdrawal ordering, RMD minimization strategies
+
+4. **Section Headers**: Use clear numbered section headers with descriptive labels
+   - Example: "# 1. RMD Computation" or "# 3. Tax Scenarios"
+
+5. **Inline Clarifications**: Add comments for non-obvious calculations
+   - Explain variable names, edge cases, boundary conditions
+   - Document simplifying assumptions and limitations
+
+**Anti-pattern**: Removing comments during refactoring to "clean up" code. Comments are features, not clutter.
+
+**Rationale**: This is tax and financial planning software where correctness is paramount. Liberal comments enable:
+- Verification against IRS publications and tax law
+- Understanding trade-offs in planning strategies  
+- Auditing calculations for edge cases
+- Onboarding contributors without domain expertise
+- Catching bugs through explicit documentation of intent
+
+### Docstrings and Examples
+
+- Every exported function must have complete roxygen2 documentation
+- Include @param descriptions for all arguments with units and constraints
+- Provide @examples showing realistic use cases
+- Document @return structure with all column names and meanings
+- Add @details explaining calculation methods and assumptions
+
+---
+
 ### 📈 Conversion Sweep Features
 
 - Run simulations across Roth conversion amounts
@@ -65,21 +109,35 @@ In `test_harness.R`:
 
 ---
 
-### ⚙️ Next Steps (Planned)
+#### Roadmap: Targeted Development Steps
 
-|Task|Priority|Status|
-|---|---|---|
-|Parameterize engine by tax year (2024, 2025+)|High|✅ Done (2024/2025)|
-|Add realistic RMD modeling|Medium|✅ Done|
-|Add multiyear IRA depletion + Roth growth|Medium|✅ Done|
-|Add 2026+ tax brackets with inflation projection|High|Pending|
-|Add DAF gifting sweep|High|✅ Done|
-|Allow tax-exempt interest toggle (IRMAA sensitivity)|High|Planned|
-|IRA differential growth by asset mix|Medium|Planned|
-|Strategy optimizer (minimize tax/IRMAA)|Medium|Planned|
-|Export CSV for commercial software validation|Medium|Planned|
-|Build Shiny/UI dashboard|Optional|Future|
-|Confirm IRMAA thresholds & numbers against official CMS docs|Required|Partial (MFJ only)|
+Priority sequence reflecting completed foundational work and upcoming strategic capabilities.
+
+|Step|Task|Status|Phase|
+|----|----|------|-----|
+|1|Abstract tax-year tables (R/tax_tables.R + get_tax_tables(year))|✅ Done|Foundation|
+|2|Generalize deduction/bracket functions to accept tax_year|✅ Done|Foundation|
+|3|Replace IRMAA tables with CMS Part B & D surcharges (MFJ + SINGLE) + projection helper|✅ Done|Foundation|
+|4|Implement DAF gift sweep: run_daf_conversion_grid() with heatmap/contour plotting|✅ Done|Foundation|
+|5|Add RMD + multiyear engine (Uniform Lifetime Table + balance evolution)|✅ Done|Foundation|
+|6|Add 2026+ tax brackets and inflation projection for future years|✅ Done|Foundation|
+|7|Complete roxygen2 docs for all R/ modules|✅ Done|Foundation|
+|8|IRA differential growth assumptions per asset mix (Phase 1: deterministic + Phase 2: glide paths)|✅ Done|Portfolio|
+|9|Withdrawal strategy abstractions (fixed %, guardrails, RMD-only, floor-ceiling, tax-aware)|🔄 In-Progress|Portfolio|
+|10|Retirement success metrics (probability of ruin, sustainable spend, tax drag, IRMAA exposure)|Planned|Analytics|
+|11|Strategy optimizer (minimize cumulative tax or IRMAA exposure)|Planned|Analytics|
+|12|Export comparison CSV for external validation|✅ Done|Tooling|
+|13|Alternative Minimum Tax (AMT) calculation with exemption phase-out|Planned|Tax|
+|14|Vectorize tax-exempt interest to show IRMAA threshold movement|Planned|Tax|
+|15|Refine senior bonus phase-out (progressive reduction model)|Planned|Tax|
+|16|Move tests to structured testthat harness; CI-ready|✅ Done|Quality|
+|17|Encode OBBB SALT cap & phase-down logic (currently simple input)|Planned|Tax|
+|18|Add tax table metadata and data integrity controls|✅ Done|Quality|
+|19|Portfolio helper module with asset table (expected_return, volatility, beta)|Planned|Portfolio|
+|20|Monte Carlo stochastic returns with correlation matrices and seed control|Planned|Portfolio|
+|21|Dedicated analytic workbook refactor (roth_daf_model_2025.Rmd as primary analysis hub)|✅ Done|Tooling|
+|22|High quality user interface (Shiny) allowing experimentation with full scenario analysis capabilities|Planned|Interface|
+|23|Address linter warnings and VSCode Problems diagnostics (routine quality maintenance)|Recurring|Quality|
 
 ---
 
@@ -111,37 +169,17 @@ In `test_harness.R`:
 
 #### Missing vs Planned Next Steps
 
-- Year parameterization (currently hard-coded 2025 values).
-- RMD modeling & IRA depletion dynamics.
-- Multi-year Roth growth + depletion loop.
-- DAF gifting sweep (2D grid: conversion x gift).
-- Verified CMS IRMAA data + inflation projection utility.
-- Tax-exempt interest sensitivity sweep (vectorized runs).
-- Externalized automated tests (`testthat`) instead of Rmd chunk.
-- SALT deduction phase-out / OBBB logic (simple input only now).
+See consolidated **Roadmap: Targeted Development Steps** table above (Steps 9-22).
 
-#### Targeted Next Steps
+**Key near-term priorities:**
+- Tax-aware withdrawal ordering (Step 9)
+- Bracket threshold annotation helpers (enabling Steps 9, 11, 14)
+- Expanded income classes (LTCG, tax-exempt interest) to trigger NIIT/IRMAA in diagnostics (Step 14)
+- Conversion optimizer stub (Step 11)
+- Analysis workbook refactor (Step 21)
+- Shiny interface (Step 22)
 
-1. ✅ Abstract tax-year tables (`R/tax_tables.R` + `get_tax_tables(year)`).
-2. ✅ Generalize deduction/bracket functions to accept `tax_year`.
-3. ✅ Replace IRMAA tables with CMS Part B & D surcharges (MFJ + SINGLE) + projection helper.
-4. ✅ Implement DAF gift sweep: `run_daf_conversion_grid()` with heatmap/contour plotting.
-5. ✅ Add RMD + multiyear engine (Uniform Lifetime Table + balance evolution).
-6. ✅ Add 2026+ tax brackets and inflation projection for future years.
-7. ✅ Complete roxygen2 docs for all R/ modules.
-8. ✅ IRA differential growth assumptions per asset mix (Phase 1: deterministic + Phase 2: glide paths).
-9. 🔄 Withdrawal strategy abstractions (fixed %, guardrails, RMD-only, floor-ceiling, tax-aware).
-10. 🔄 Retirement success metrics (probability of ruin, sustainable spend, tax drag, IRMAA exposure).
-11. 🔄 Strategy optimizer (minimize cumulative tax or IRMAA exposure).
-12. 🔄 Export comparison CSV for external validation.
-13. 🔄 Alternative Minimum Tax (AMT) calculation with exemption phase-out.
-14. Vectorize tax-exempt interest to show IRMAA threshold movement.
-15. Refine senior bonus phase-out (progressive reduction model).
-16. ✅ Move tests to structured `testthat` harness; CI-ready.
-17. Encode OBBB SALT cap & phase-down logic (currently simple input).
-18. ✅ Add tax table metadata and data integrity controls.
-19. 🔄 Portfolio helper module with asset table (expected_return, volatility, beta).
-20. 🔄 Monte Carlo stochastic returns with correlation matrices and seed control.
+Deprecated old inline list; see roadmap table for authoritative sequence and status.
 
 ---
 
@@ -337,3 +375,118 @@ Usage recommendation: Include `tax_table_metadata()` snapshots alongside scenari
 ---
 
 Testing and usage instructions: see the project `README.md`.
+
+---
+
+### 🧭 Current Working TODOs (Dec 2025)
+
+Active development tasks extracted from roadmap. Updated dynamically; mirror of agent task list.
+
+|ID|Task|Purpose|Roadmap Step|Status|
+|--|----|-------|------------|------|
+|1|Refactor `roth_daf_model_2025.Rmd`|Primary analytic workbook (parameters + scenarios + diagnostics) separate from vignette|Step 21|✅ Done|
+|2|Annotate bracket thresholds|Helper `get_bracket_breakpoints()` + `get_irmaa_cliffs()` returning edges; overlay on plots|Enables 9,11,14|✅ Done|
+|3|Expand income classes in sweeps|Include LTCG + tax-exempt interest to trigger NIIT/IRMAA; comparative effective rate charts|Step 14|Not Started|
+|4|Tax-aware withdrawal ordering|Prototype heuristic `tax_aware_withdrawals()` evaluating marginal + IRMAA impact|Step 9|Not Started|
+|5|Stub `optimize_conversion_schedule()`|Placeholder + interface docs for future lifetime tax optimization|Step 11|Not Started|
+|6|Scaffold minimal Shiny app|Interactive exploration: conversion sweep, SS torpedo, multi-curve, export|Step 22|Not Started|
+|7|Address linter/VSCode Problems|Scan and resolve formatting + substantive diagnostics (701 currently flagged)|Step 23|Recurring|
+
+**Recent completions (Dec 2025):**
+- **MAGI disambiguation**: Eliminated ambiguous `magi` field; `scenario_tax()` now returns explicit `magi_irmaa` and `magi_niit` columns
+- **Bracket helpers module**: New `R/bracket_helpers.R` with five functions:
+  - `get_bracket_breakpoints()`: Returns ordinary income bracket edges
+  - `get_irmaa_cliffs()`: Returns IRMAA MAGI tiers with annual costs
+  - `get_niit_threshold()`: Returns NIIT MAGI threshold
+  - `annotate_brackets()`: Overlays grey dashed lines on ggplot at bracket transitions
+  - `annotate_irmaa_cliffs()`: Overlays red dotted lines at IRMAA cliffs
+- **Analysis workbook**: Refactored `roth_daf_model_2025.Rmd` with Parameter Control Block pattern, bracket-annotated sweep plots, SS torpedo diagnostics, multi-year comparisons, DAF grid heatmap
+- **DAF heatmap enhancement**: `plot_daf_offset_heatmap()` now uses diverging red-white-blue gradient (white = break-even) with optional `show_baseline_contour` for zero-tax-change overlay
+- **Export improvements**: `export_multi_year()` auto-creates `results/` directory, auto-timestamps filenames, prints confirmation messages
+- **Dev workflow docs**: Added Development Workflow section to README.md documenting `devtools::document()`, `devtools::test()`, `devtools::install()` sequence
+
+**Sequencing rationale:**
+- Analysis Rmd refactor first → prevents duplicated vignette logic, stable execution canvas.
+- Bracket helper next → enables tax-aware ordering and optimizer.
+- Income class expansion → enriches dataset for optimizer + success metrics.
+- Tax-aware ordering → leverages bracket helper, precedes optimizer.
+- Optimizer stub → defines interface before implementation.
+- Shiny last → wraps stable functions, reduces UI churn.
+
+**Notes:**
+- Mark in-progress when starting; completed when merged/documented.
+- Optimizer and tax-aware ordering depend on bracket helper completion.
+- Shiny scaffold reads existing engine functions; no logic duplication.
+
+---
+
+### 📅 Future Strategic Planning Capabilities
+
+Long-horizon and scenario-specific enhancements identified from real-world use cases.
+
+#### Lifetime Horizons & Legacy Evaluation
+
+**Problem**: 10-year simulations inadequate for full lifecycle planning. Terminal values (age 90–95) needed for:
+- Legacy planning: assessing bequests to heirs (Roth conversion benefits accruing post-death)
+- Tax arbitrage validation: ensuring conversion strategy works across full retirement arc
+- Net asset value: reporting both gross balances and tax-adjusted net worth at terminal age
+
+**Proposed enhancements:**
+1. Extend `simulate_multi_year` default horizon to age 95 or user-specified terminal age
+2. Add terminal summary metrics:
+   - `gross_terminal_value`: sum of all account balances at T
+   - `effective_terminal_value`: gross minus embedded tax liabilities (traditional IRA × marginal rate estimate)
+   - `roth_terminal_pct`: share of terminal value in tax-free accounts
+3. Legacy-aware effective rate calculation: discount future heir tax benefits back to present
+
+**Use case**: "At age 95, $2M remains: $1.5M Roth, $500K traditional. Heirs inherit Roth tax-free; traditional faces ordinary income tax at heir's bracket. Effective legacy value = $1.5M + $500K × (1 - heir_marginal_rate)."
+
+#### Tax Rate Arbitrage Scenarios
+
+**Problem**: Core Roth conversion logic is arbitrage across tax rates over time. Major life events shift marginal rates but aren't currently modeled.
+
+**Key scenarios to support:**
+
+1. **Survivor Tax Penalty**
+   - One spouse dies; filing status changes MFJ → SINGLE
+   - Standard deduction halved; bracket thresholds compressed
+   - IRMAA thresholds drop (e.g., MFJ $212k → SINGLE $106k tier 1)
+   - Conversion window narrows; importance of early conversions rises
+   - Implementation: `simulate_survivor_scenario(survivor_age, death_year, ...)`
+
+2. **Tax Code Changes**
+   - TCJA sunset (2026): brackets revert to pre-2017 levels
+   - Federal rate increases/decreases from policy changes
+   - Implementation: `tax_year_override` allowing custom rate schedules or bracket multipliers
+
+3. **Jurisdiction Changes**
+   - State residency change (VA → FL/TX zero income tax, or CA/NY higher tax)
+   - International moves (higher foreign tax rates)
+   - Implementation: `state_tax_schedule` parameter accepting custom state tax functions
+
+4. **Income Cliff Scenarios**
+   - Pension ends at age X; ordinary income drops sharply → conversion window opens
+   - Social Security delay (age 62 vs 70); provisional income timing
+   - Implementation: parameterize `baseline_inputs` as year-indexed list
+
+5. **Health Event / Long-Term Care**
+   - Large medical deductions (itemized spike) → conversion opportunity
+   - Nursing home costs triggering high withdrawals
+   - Implementation: `extraordinary_itemized_schedule` parameter
+
+**Design approach:**
+- Scenario factory functions: `create_survivor_scenario()`, `create_state_change_scenario()`
+- Comparative runner: `compare_tax_regime_scenarios()` showing conversion NPV across regimes
+- Visualization: multi-curve effective rate plots overlaying baseline + shock scenarios
+
+**Outputs:**
+- Conversion NPV sensitivity to rate changes
+- Optimal conversion timing relative to anticipated tax regime shifts
+- Break-even analysis: "conversion profitable if heir bracket > X%"
+
+**Roadmap placement:**
+- Add to **Phase 7** (Reporting/Dashboard) or new **Phase 8** (Lifecycle & Scenario Planning)
+- Depends on: optimizer (Step 11), tax-aware withdrawals (Step 9), terminal metrics
+- Estimated scope: 2–3 week sprint (scenario factory + tests + Rmd examples)
+
+---
