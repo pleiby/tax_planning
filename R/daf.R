@@ -9,7 +9,7 @@ utils::globalVariables(c(
   "wages", "pensions", "ira_distrib", "roth_conversion", "other_income",
   "ltcg", "ss_benefits", "tax_exempt_interest", "salt_paid", "mortgage_int",
   "other_itemized", "daf_cash", "daf_stock_fmv", "filing_status",
-  "age_primary", "age_spouse", "calc", "taxable_income", "magi",
+  "age_primary", "age_spouse", "calc", "taxable_income", "magi_niit",
   "total_tax_all", "incremental_tax_vs_baseline"
 ))
 
@@ -110,7 +110,7 @@ run_daf_conversion_grid <- function(baseline_inputs,
       m_ltcg_rate = marginal_ltcg_rate(tax_year, taxable_income, ltcg, filing_status),
       avoided_fed_ltcg = embedded_gain * m_ltcg_rate,
       niit_thr = niit_threshold_for(tax_year, filing_status),
-      avoided_niit = dplyr::if_else(magi > niit_thr, 0.038 * min(embedded_gain, magi - niit_thr), 0),
+      avoided_niit = dplyr::if_else(magi_niit > niit_thr, 0.038 * min(embedded_gain, magi_niit - niit_thr), 0),
       m_va_rate = {
         base <- va_tax(taxable_income - ltcg, filing_status, tax_year)
         plus <- va_tax(taxable_income - ltcg + 1, filing_status, tax_year)
@@ -133,12 +133,36 @@ run_daf_conversion_grid <- function(baseline_inputs,
 #' @description Generates ggplot2 heatmap showing incremental tax relative to baseline scenario.
 #' Useful for identifying optimal DAF contribution and Roth conversion combinations.
 #' @param daf_results Tibble returned from `run_daf_conversion_grid()`
+#' @param show_baseline_contour Logical; if TRUE, overlays contour line at zero incremental tax (break-even)
 #' @return ggplot2 object with roth_conversion on x-axis, daf_stock_fmv on y-axis, and tax delta as fill
 #' @export
-plot_daf_offset_heatmap <- function(daf_results) {
+plot_daf_offset_heatmap <- function(daf_results, show_baseline_contour = FALSE) {
   df <- daf_results %>% dplyr::filter(roth_conversion > 0)
-  ggplot2::ggplot(df, ggplot2::aes(x = roth_conversion/1000, y = daf_stock_fmv/1000, fill = incremental_tax_vs_baseline)) +
+  
+  p <- ggplot2::ggplot(df, ggplot2::aes(x = roth_conversion/1000, y = daf_stock_fmv/1000, fill = incremental_tax_vs_baseline)) +
     ggplot2::geom_tile() +
-    ggplot2::scale_fill_viridis_c(option = "C", name = "Incremental tax ($)") +
-    ggplot2::labs(x = "Roth conversion (thousands)", y = "DAF appreciated stock FMV (thousands)", title = "DAF offsets conversion: incremental tax heatmap")
+    ggplot2::scale_fill_gradient2(
+      low = "#2166ac", mid = "white", high = "#b2182b", midpoint = 0,
+      name = "Incremental tax ($)",
+      labels = scales::dollar
+    ) +
+    ggplot2::labs(
+      x = "Roth conversion (thousands)", 
+      y = "DAF appreciated stock FMV (thousands)", 
+      title = "DAF Offset Heatmap: Incremental Tax vs Baseline",
+      subtitle = "White = break-even; blue = tax savings; red = higher tax"
+    ) +
+    ggplot2::theme_minimal()
+  
+  if (show_baseline_contour) {
+    p <- p + ggplot2::geom_contour(
+      ggplot2::aes(z = incremental_tax_vs_baseline), 
+      breaks = 0, 
+      color = "black", 
+      linewidth = 0.8,
+      linetype = "dashed"
+    )
+  }
+  
+  p
 }

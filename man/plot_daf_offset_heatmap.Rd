@@ -4,10 +4,12 @@
 \alias{plot_daf_offset_heatmap}
 \title{Create heatmap visualization of DAF tax benefits}
 \usage{
-plot_daf_offset_heatmap(daf_results)
+plot_daf_offset_heatmap(daf_results, show_baseline_contour = FALSE)
 }
 \arguments{
 \item{daf_results}{Tibble returned from \code{run_daf_conversion_grid()}}
+
+\item{show_baseline_contour}{Logical; if TRUE, overlays contour line at zero incremental tax (break-even)}
 }
 \value{
 ggplot2 object with roth_conversion on x-axis, daf_stock_fmv on y-axis, and tax delta as fill

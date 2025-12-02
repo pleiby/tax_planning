@@ -9,8 +9,8 @@ utils::globalVariables(c(
   "lower_magi", "conv_at_lower", "roth_conversion", "wages", "pensions",
   "ira_distrib", "other_income", "ltcg", "ss_benefits", "tax_exempt_interest",
   "salt_paid", "mortgage_int", "other_itemized", "cash_charity", "stock_charity",
-  "filing_status", "age_primary", "age_spouse", "calc", "total_tax_all", "magi",
-  "irmaa_cost"
+  "filing_status", "age_primary", "age_spouse", "calc", "total_tax_all",
+  "magi_irmaa", "magi_niit", "irmaa_cost"
 ))
 
 #' Normalize filing status to canonical codes
@@ -224,7 +224,8 @@ scenario_tax <- function(
   total_tax_all <- fed_income_tax + fed_niit_tax + va_income_tax + irmaa_cost
   tibble::tibble(
     agi = agi,
-    magi = magi_irmaa,
+    magi_irmaa = magi_irmaa,
+    magi_niit = magi_niit,
     ss_taxable = ss_taxable,
     deduction_type = deduction_type,
     deduction_used = deduction_used,
@@ -300,7 +301,7 @@ run_conversion_sweep <- function(baseline_inputs,
     dplyr::slice(1)
 
   baseline_total_tax <- baseline_row$total_tax_all
-  baseline_magi      <- baseline_row$magi
+  baseline_magi      <- baseline_row$magi_irmaa
 
   sweep_results <- sweep_results %>%
     dplyr::mutate(
