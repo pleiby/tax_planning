@@ -1,688 +1,436 @@
 ---
-title: "Roth Conversion + DAF Tax Model (Single Year, 2025)"
-output: html_document
+title: "Roth Conversion & DAF Analysis Workbook (2025)"
+subtitle: "Exploring conversion strategies, DAF planning, and multi-year scenarios"
+author: "Paul Leiby, Tax Planning Toolkit"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 3
+    code_folding: show
+    theme: cosmo
 ---
 
 ```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = TRUE, digits = 2)
-source(file.path("R", "tax_tables.R"))
-source(file.path("R", "scenario_engine.R"))
-source(file.path("R", "daf.R"))
-source(file.path("R", "multi_year_engine.R"))
-```
-
-## Overview
-
-This notebook models **Federal + Virginia taxes** for three scenarios:
-
-1. **Baseline** – no Roth conversion
-2. **Roth Only** – Roth conversion, no change to giving
-3. **Roth + DAF** – Roth conversion + charitable gift (e.g. appreciated stock)
-
-Included:
-- Roth conversion as taxable income
-- Social Security taxation (Pub. 915 logic)
-- Standard vs itemized deduction
-- Charitable deduction (30%/60% AGI limits)
-- Federal tax (ordinary + LTCG)
-- NIIT, IRMAA, Virginia tax (s
----
-
-## Code Organization
-
-- `R/tax_tables.R`: Year-parameterized tax tables and helpers (standard deduction, federal ordinary and LTCG tax, NIIT thresholds, VA deduction).
-- `R/scenario_engine.R`: Core tax engine (`scenario_tax`), IRMAA helpers, NIIT/VA computations, and `run_conversion_sweep` for effective-rate plots.
-- `R/daf.R`: Donor-Advised Fund modeling, including `run_daf_conversion_grid` and `plot_daf_offset_heatmap`, with avoided embedded gains logic.
-- `tests/testthat`: Automated tests for engine behavior and DAF grid.
-- This Rmd: Narrative + demos; sources modules in setup and avoids duplicating function bodies.
-
----
-
-## 1. Global Parameters & Tax Tables
-
-```{r}
-# Filing context ----------------------------------------------------
-tax_year <- 2025
-filing_status <- "MFJ"
-age_primary <- 70
-age_spouse <- 70
-
-# Using parameterized helpers from tax_tables.R directly (no local wrappers).
-# All functions below will receive or pass through `tax_year` where needed.
-```
-
----
-
-## 2. Tax Functions
-
-### Standard Deduction 2025
-
-Current law for **tax year 2025** (post–One Big Beautiful Bill) looks like this:
-
-1. **Base standard deduction (2025)**  
-    IRS inflation table & news releases:
-    - $31,500 for **Married Filing Jointly**
-    - $15,750 for **Single / MFS**
-    - $23,625 for **Head of Household** [IRS+1](https://www.irs.gov/newsroom/irs-releases-tax-inflation-adjustments-for-tax-year-2026-including-amendments-from-the-one-big-beautiful-bill?utm_source=chatgpt.com)  
-2. **Traditional additional standard deduction (age 65+ or blind)**  
-    For 2025, the extra amount is:
-    - $1,600 **per spouse** for MFJ
-    - $2,000 for Single/HoH [Kiplinger+1](https://www.kiplinger.com/taxes/tax-deduction-change-for-those-over-65?utm_source=chatgpt.com)
-3. **New “Enhanced / bonus deduction for seniors” from OBBB**
-    - Extra **$6,000 per person age 65+**, 2025–2028 
-    - Available **in addition to** the base standard deduction and the usual age-65+ add-on
-    - And crucially, available whether you **standard-deduct or itemize** (it acts like its own deduction). [IRS+2](https://www.irs.gov/newsroom/one-big-beautiful-bill-act-tax-deductions-for-working-americans-and-seniors?utm_source=chatgpt.com)
-
-
-### Table 5. 2025 Rules for Common Deductions
-
-|Deduction|Who is Eligible?|Basic Rules|
-|---|---|---|
-|[State and local tax (SALT) deduction](https://bipartisanpolicy.org/blog/how-would-the-2025-house-tax-bill-change-the-salt-deduction/)*|Taxpayers who itemize|-Up to $40,000 of SALT deductible-For taxpayers making $500,000+ (regardless of filing status), max SALT phases down from $40,000 to $10,000|
-|Mortgage interest deduction (MID)*|Taxpayers who itemize|-Interest deductible on up to $750,000 of mortgage indebtedness-Eligible for primary or secondary homesMortgage insurance premiums now eligible|
-|Itemized charitable deduction*|Taxpayers who itemize|-Charitable donations deductible up to 60% of adjusted gross income (AGI)-Only contributions in excess of 0.5% of AGI are deductible|
-|Charitable deduction for nonitemizers**|Taxpayers who claim the standard deduction|-Up to $1,000 of cash donations deductible ($2,000 if married filing jointly)-Cash donations include cash, check, or credit card, but not goods or clothing|
-|Pass-through deduction (199A)*(also known as the Qualified Business Income deduction, or QBI)|Taxpayers who claim the standard deduction or who itemize|-Up to 20% of qualified business income is deductible-Deduction is restricted for high-income taxpayers|
-|[  <br>](https://bipartisanpolicy.org/explainer/the-2025-debate-no-taxes-on-tips-simplified/)[Tips deduction](https://bipartisanpolicy.org/explainer/the-2025-debate-no-taxes-on-tips-simplified/)**|Taxpayers who claim the standard deduction or who itemize|-Up to $25,000 of qualified tips deductible-Phases down for single taxpayers making $150,000+ (married filing jointly $300,000+)|
-|[  <br>](https://bipartisanpolicy.org/explainer/the-2025-tax-bill-no-taxes-on-overtime-simplified/)[Overtime (OT) deduction](https://bipartisanpolicy.org/explainer/the-2025-tax-bill-no-taxes-on-overtime-simplified/)**|Taxpayers who claim the standard deduction or who itemize|-Up to $12,500 of qualified OT compensation deductible ($25,000 if married filing jointly)-Phases down for single taxpayers making $150,000+ (married filing jointly $300,000+)|
-|[  <br>](https://bipartisanpolicy.org/explainer/the-2025-tax-bill-additional-6000-deduction-for-seniors-simplified/)[Senior deduction](https://bipartisanpolicy.org/explainer/the-2025-tax-bill-additional-6000-deduction-for-seniors-simplified/)**|Taxpayers age 65+|-Additional $6,000 deduction available for seniors 65+-Applies on top of the standard deduction and the additional senior deduction-Phases down for single taxpayers making $75,000+ (married filing jointly $150,000+)|
-|Auto loan interest deduction**|Taxpayers who claim the standard deduction or who itemize|-Up to $10,000 of interest deductible on an auto loan for a new U.S.-assembled car-Phases down for single taxpayers making $100,000+ (married filing jointly $200,000+)|
-|* Modified by OBBB.  <br>** New from OBBB.|   |     |
-
-Source: [2025 Federal Income Tax Brackets and Other 2025 Tax Rules](https://bipartisanpolicy.org/explainer/2025-federal-income-tax-brackets-and-other-2025-tax-rules/) Bipartisan Policy Center, Sep. 4, 2025.
-
-### Table 8. 2025 Long-Term Capital Gains Tax Brackets
-
-|Tax Rate|Income Range, Single|Income Range, Head of Household|Income Range, Married Filing Jointly & Surviving Spouses|
-|---|---|---|---|
-|0%|$0–$48,350|$0–$64,750|$0–$96,700|
-|15%|$48,351–$533,400|$64,751–$566,700|$96,701–$600,050|
-|20%|$533,401+|$566,701+|$600,051+|
-
-
-### IRMAA Thresholds and Surcharges for 2025
-From CMS / SSA / Kiplinger:
-
-- **Threshold for IRMAA in 2025 (MFJ)**: MAGI > $212,000. [medicareresources.org](https://www.medicareresources.org/medicare-eligibility-and-enrollment/what-is-the-income-related-monthly-adjusted-amount-irmaa/?utm_source=chatgpt.com)
-    
-- **Monthly surcharges (per person) for 2025** for MFJ (Part B + Part D), based on 2023 MAGI: [Medicare](https://www.medicare.gov/publications/11579-medicare-costs.pdf?utm_source=chatgpt.com)
-  - Note: In 2025, the standard Part B premium (for MFJ MAGI < 212,000) is $285/month/person. Below are the surcharges.
-
-|MFJ MAGI (2023)|Part B IRMAA|Part D IRMAA|Total IRMAA / month / person|
-|---|---|---|---|
-|≤ 212,000|$0|$0|$0|
-|212,001–266,000|$74|$13.70|$87.70|
-|266,001–334,000|$185|$35.30|$220.30|
-|334,001–400,000|$295.90|$57.00|$352.90|
-|400,001–750,000|$406.90|$78.60|$485.50|
-|≥ 750,001|$443.90|$85.80|$529.70|
-
-
-
-### MAGI Definitions: NIIT vs IRMAA
-
-|Purpose|Formula (Starting from AGI)|What’s Added Back?|Source|
-|---|---|---|---|
-|**NIIT** (Net Investment Income Tax)|**AGI + (foreign earned income exclusions & associated deductions)**|✔ Foreign earned income (Form 2555), housing exclusions, etc.|IRS §1411 regulations|
-|**IRMAA** (Medicare Part B & D surcharges)|**AGI + tax-exempt interest**|✔ Tax-exempt municipal bond interest (Form 1040, line 2a)|SSA / CMS IRMAA rule|
-
----
-
-### Key Distinctions:
-
-|Income Type|Included in AGI?|Included in IRMAA MAGI?|Included in NIIT MAGI?|
-|---|---|---|---|
-|Roth conversion|✔|✔|✔|
-|Social Security (taxable portion)|✔|✔|✔|
-|Social Security **non-taxable portion**|✖|✖|✖|
-|Tax-exempt municipal bond interest|✖|✔|✖|
-|Foreign earned income excluded (Form 2555)|✖|✖|✔|
-|Capital gains|✔|✔|✔|
-
----
-
-```{r defFn_tax_functions}
-# All tax computation functions now sourced from R/scenario_engine.R
-# This chunk is kept for backwards compatibility but no longer defines functions
-```
-
-### Define IRMAA Thresholds, and Compute IRMAA cliffs for given baseline MAGI
-
-- 2025 IRMAA Thresholds known (for 2023 tax year MAGI).
-- To plan effectively, you’ll need to estimate future IRMAA thresholds. The simplest approach is to use the current year’s brackets. A slightly more nuanced method is to project them using a modest inflation adjustment, such as 2% or 3%.
-
-```{r defFn_irmaa_functions}
-# 2025 IRMAA table for MFJ, per-person *annual* surcharge (Part B + D)
-# MAGI ranges are 2023 tax year MAGI, used for 2025 Medicare premiums.
-# Annual surcharge per person = 12 * monthly total.
-irmaa_table_mfj_2025 <- tibble::tribble(
-  ~lower_magi, ~upper_magi, ~annual_surcharge_per_person,
-  -Inf,        212000,      0,                     #Tier 0: 0
-  212000,      266000,      12 * (74   + 13.70),   # 87.70/month, Part B + Part D
-  266000,      334000,      12 * (185  + 35.30),   # 220.30/month
-  334000,      400000,      12 * (295.90 + 57.00), # 352.90/month
-  400000,      750000,      12 * (406.90 + 78.60), # 485.50/month
-  750000,      Inf,         12 * (443.90 + 85.80)  # 529.70/month
-)
-
-irmaa_annual <- function(magi,
-                         filing_status,
-                         n_beneficiaries = 2) {
-  if (filing_status != "MFJ") {
-    # You can extend this for SINGLE if you like; for now, just return 0.
-    return(0)
-  }
-
-  row <- irmaa_table_mfj_2025[
-    magi > irmaa_table_mfj_2025$lower_magi &
-      magi <= irmaa_table_mfj_2025$upper_magi,
-  ]
-
-  if (nrow(row) == 0) return(0)
-
-  # Assume n_beneficiaries (usually 2 for MFJ) are on Medicare
-  # annual surcharges = 12 × (Part B + Part D monthly IRMAA) × number of beneficiaries.
-  n_beneficiaries * row$annual_surcharge_per_person
-}
-
-# Compute IRMAA cliffs for given baseline MAGI
-# This uses but takes baseline_magi and max_conversion as arguments, so it’s easy to test and reuse:
-#' Title
-#'
-#' @param baseline_magi Modified Adjusted Gross Income
-#' @param max_conversion Maximum Roth conversion amount to consider
-#' @param irmaa_table IRMAA table to use (default: irmaa_table_mfj_2025)
-#'
-#' @returns tibble with IRMAA cliffs within conversion range
-#' @export
-#'
-#' @examples
-compute_irmaa_cliffs <- function(baseline_magi,
-                                 max_conversion,
-                                 irmaa_table = irmaa_table_mfj_2025) {
-  # Only consider tiers above baseline MAGI
-  # Returns a tibble with:
-  # - lower_magi: lower MAGI threshold of the tier
-  # - conv_at_lower: conversion amount needed to reach that tier
-  # - conv_k: that conversion amount in thousands of dollars
-  irmaa_table %>%
-    dplyr::filter(lower_magi > baseline_magi) %>%
-    dplyr::mutate(
-      conv_at_lower = lower_magi - baseline_magi
-    ) %>%
-    dplyr::filter(conv_at_lower > 0,
-                  conv_at_lower <= max_conversion) %>%
-    dplyr::mutate(conv_k = conv_at_lower / 1000)
-}
-```
-
-```{r defFn_calc_senior_bonus}
-# Senior bonus deduction from OBBB: $6,000 per 65+ (2025–2028)
-# Now sourced from R/scenario_engine.R
-```
-
----
-
-## 3. Scenario Engine
-### Tax Principles Applied
-
-- Charitable deduction caps: cash at 60% of AGI; long-term appreciated property at 30% of AGI (DAF qualifies).
-- Standard vs itemized selection uses the larger of itemized vs standard; senior bonus (OBBB) is added after the choice.
-- LTCG stacking: long-term gains taxed using statutory brackets, stacked above ordinary income.
-- NIIT: 3.8% applies to the lesser of net investment income or MAGI minus threshold.
-- IRMAA MAGI: AGI plus tax-exempt interest; IRMAA surcharges applied per tier.
-- Virginia tax: SS excluded; CG effectively taxed at ordinary rates.
-
-
-```{r defFn_scenario_tax}
-library(dplyr)
-library(purrr)
-library(tidyr)
-library(tibble)
-### Note: scenario & helper functions are sourced from `R/scenario_engine.R`.
-### This chunk retains the narrative context only.
-```
-
-```{r}
-### Note: sweep and DAF functions are sourced from `R/scenario_engine.R` and `R/daf.R`.
-### This chunk retains the narrative context only.
-```
-```
-
-#### Plot helpers (also functional)
-
-Two helpers: one for the effective tax curve + IRMAA lines, one for total tax vs IRMAA.
-
-```{r defFn_plotting}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE, 
+                      comment = "#>", digits = 2)
 library(ggplot2)
-plot_eff_rate_with_irmaa <- function(sweep_obj) {
-  df   <- sweep_obj$results
-  cliff <- sweep_obj$irmaa_cliffs
-
-  plot_data <- df %>%
-    dplyr::filter(roth_conversion > 0)
-
-  gg <- ggplot2::ggplot(plot_data,
-                        ggplot2::aes(x = roth_conversion / 1000,
-                                     y = eff_rate_on_conversion)) +
-    ggplot2::geom_line() +
-    ggplot2::labs(
-      x = "Roth conversion (thousands of $)",
-      y = "Effective tax rate on conversion",
-      title = "Effective tax rate vs Roth conversion",
-      subtitle = "Includes Federal + VA + NIIT + IRMAA costs"
-    ) +
-    ggplot2::scale_y_continuous(
-      labels = scales::percent_format(accuracy = 1)
-    )
-
-  if (nrow(cliff) > 0) {
-    max_y <- max(plot_data$eff_rate_on_conversion, na.rm = TRUE)
-    gg <- gg +
-      # add vertical lines and labels for IRMAA cliffs
-      ggplot2::geom_vline(
-        data = cliff,
-        ggplot2::aes(xintercept = conv_k),
-        linetype = "dashed",
-        alpha = 0.5
-      ) +
-      # label the IRMAA cliffs
-      ggplot2::geom_text(
-        data = cliff,
-        ggplot2::aes(
-          x = conv_k,
-          y = max_y,
-          label = paste0("IRMAA at ~", round(conv_k), "k")
-        ),
-        angle = 90,
-        vjust = -0.2,
-        hjust = 0,
-        size = 3
-      ) +
-      # add vertical lines and labels for Federal tax brackets
-      
-      ggplot2::coord_cartesian(clip = "off")
-  }
-
-  gg
-}
-
-plot_total_tax_and_irmaa <- function(sweep_obj) {
-  df   <- sweep_obj$results
-  cliff <- sweep_obj$irmaa_cliffs
-
-  plot_data <- df %>%
-    dplyr::filter(roth_conversion >= 0)
-
-  gg <- ggplot2::ggplot(plot_data,
-                        ggplot2::aes(x = roth_conversion / 1000)) +
-    ggplot2::geom_line(
-      ggplot2::aes(y = total_tax_all),
-      linewidth = 0.6
-    ) +
-    ggplot2::geom_line(
-      ggplot2::aes(y = irmaa_cost),
-      linewidth = 0.6,
-      linetype = "dotted"
-    ) +
-    ggplot2::labs(
-      x = "Roth conversion (thousands of $)",
-      y = "Dollars per year",
-      title = "Total tax and IRMAA vs Roth conversion",
-      subtitle = "Solid: total tax; dotted: IRMAA only"
-    )
-
-  if (nrow(cliff) > 0) {
-    gg <- gg +
-      ggplot2::geom_vline(
-        data = cliff,
-        ggplot2::aes(xintercept = conv_k),
-        linetype = "dashed",
-        alpha = 0.5
-      )
-  }
-
-  gg
-}
-```
-
----
-
-## 4. Define and Compare Scenarios
-
-```{r define_and_run_scenarios}
-# Define scenarios as a tibble -----------------------------------------------
-baseline_inputs <- list(
-  wages          = 0,
-  pensions       = 92599,
-  ira_distrib    = 0, # excluding Roth conversion, pre-RMD
-  roth_conversion = 0,
-  other_income   = 0,
-  ltcg           = 0,
-  ss_benefits    = 47192 + 27896,
-  tax_exempt_interest = 0,
-  salt_paid      = 12000 + 4000,
-  mortgage_int   = 10000,
-  other_itemized = 0,
-  cash_charity   = 5000,
-  stock_charity  = 0
-)
-
-scenarios <- tribble(
-  ~Scenario,     ~wages, ~pensions, ~ira_distrib, ~roth_conversion,
-  ~other_income, ~ltcg,  ~ss_benefits, ~tax_exempt_interest,
-  ~salt_paid, ~mortgage_int,
-  ~other_itemized, ~cash_charity, ~stock_charity,
-
-  "Baseline",      0, 0, 0, 0,
-                    0, 0, 0, 0, 0, 0,
-                    0, 0, 0,
-
-  "Roth Only",     0, 0, 0, 100000,
-                    0, 0, 0, 0, 0, 0,
-                    0, 0, 0,
-
-  "Roth + DAF",    0, 0, 0, 100000,
-                    0, 0, 0, 0, 0, 0,
-                    0, 0, 70000
-)
-
-scenarios$wages = baseline_inputs$wages
-scenarios$pensions = baseline_inputs$pensions
-scenarios$ss_benefits = baseline_inputs$ss_benefits
-scenarios$tax_exempt_interest = baseline_inputs$tax_exempt_interest
-scenarios$salt_paid = baseline_inputs$salt_paid
-scenarios$mortgage_int = baseline_inputs$mortgage_int
-scenarios$cash_charity = baseline_inputs$cash_charity
-
-# Add context columns (same for all scenarios for now)
-scenarios <- scenarios %>%
-  mutate(
-    filing_status = !!filing_status,
-    age_primary   = !!age_primary,
-    age_spouse    = !!age_spouse
-  )
-
-# Normalize data types ---------------------------------------------------
-scenarios <- scenarios %>%
-  mutate(
-    filing_status = normalize_filing_status(filing_status),
-    age_primary   = as.numeric(age_primary),
-    age_spouse    = as.numeric(age_spouse)
-  )
-
-# Apply function `scenario_tax` to each scenario, i.e. each row of df scenarios
-
-
-# Alternative approach to the loop belos
-#. purrr::pmap_dbl(scenarios %>% select(-Scenario), scenario_tax)
-
-# Run the tax engine rowwise and unnest the results --------------------------
-
-results <- scenarios %>%
-  rowwise() %>%
-  mutate(
-    calc = list(
-      scenario_tax(
-        wages, pensions, ira_distrib, roth_conversion,
-        other_income, ltcg, ss_benefits,
-        tax_exempt_interest,
-        salt_paid, mortgage_int, other_itemized,
-        cash_charity, stock_charity,
-        filing_status, age_primary, age_spouse, tax_year
-      )
-    )
-  ) %>%
-  ungroup() %>%
-  # keep only Scenario + the calculated columns to avoid name clashes
-  select(Scenario, calc) %>%
-  unnest(calc)
-
-# Compute incremental tax vs baseline and effective rate ----------------------
-
-baseline_total <- results %>%
-  filter(Scenario == "Baseline") %>%
-  pull(total_tax_all)
-
-results <- results %>%
-  mutate(
-    incremental_tax_vs_baseline = total_tax_all - baseline_total,
-    eff_inc_tax_rate_on_conversion = if_else(
-      roth_conversion > 0,
-      (incremental_tax_vs_baseline - irmaa_cost) / roth_conversion,
-      NA_real_
-    ),
-    eff_rate_on_conversion = if_else(
-      roth_conversion > 0,
-      incremental_tax_vs_baseline / roth_conversion,
-      NA_real_
-    )
-  )
-
-# Display a clean summary table ----------------------------------------------
-
-results %>%
-  select(
-    Scenario, agi, taxable_income, deduction_type,
-    fed_income_tax, va_income_tax, niit, irmaa_cost,
-    total_tax_all, incremental_tax_vs_baseline,
-    eff_rate_on_conversion, eff_inc_tax_rate_on_conversion, charity_ded_total
-  ) %>%
-  knitr::kable(
-    caption = "Tax Comparison: Baseline vs Roth Only vs Roth + DAF"
-  )
-```
-
-```{r conversion_sweep_and_plots}
-# Define sequence of conversion amounts to test
-conv_seq <- seq(0, 300000, by = 10000)
-
-# Run the sweep (functional, no reliance on global base_* variables)
-sweep_obj <- run_conversion_sweep(
-  baseline_inputs = baseline_inputs,
-  conv_seq        = conv_seq,
-  filing_status   = "MFJ",
-  age_primary     = 67,
-    age_spouse      = 67,
-  tax_year      = tax_year
-)
-
-# Show first few rows of result table
-knitr::kable(
-  sweep_obj$results %>%
-    dplyr::select(
-      roth_conversion,
-      agi,
-      magi,
-      taxable_income,
-      fed_income_tax,
-      va_income_tax,
-      niit,
-      irmaa_cost,
-      total_tax_all,
-      incremental_tax_vs_baseline,
-      eff_rate_on_conversion
-    ) %>%
-    head(10),
-  caption = "Conversion sweep (first 10 rows)"
-)
-```
-
-
-```{r conversion_sweep_plot_eff_rate_with_irmaa}
-# Plots
-plot_eff_rate_with_irmaa(sweep_obj)
-```
-
-
-```{r conversion_sweep_plot_total_tax_and_irmaa}
-plot_total_tax_and_irmaa(sweep_obj)
-```
-
-#### Debugging Plot
-
-```{r}
-ggplot(sweep_obj$results,
-       aes(x = roth_conversion, y = magi)) +
-  geom_line() +
-  geom_hline(
-    data = irmaa_table_mfj_2025,
-    aes(yintercept = lower_magi),
-    linetype = "dashed",
-    alpha = 0.4
-  ) +
-  labs(title = "MAGI vs Roth conversion with IRMAA thresholds")
-
-```
-
----
-
-```{r}
-
-```
-
-## Testing
-
-Comprehensive test coverage is maintained in `tests/testthat/`. Run tests with:
-
-```r
-testthat::test_dir("tests/testthat")
-```
-
-Current test coverage includes:
-- IRMAA tier lookup and surcharge calculation
-- NIIT threshold application and rate
-- VA state bracket logic
-- Taxable Social Security progression
-- DAF conversion grid behavior
-- Multi-year RMD and conversion modeling
-- Tax table metadata and structural validation
-- Cross-year inflation sanity checks
-- Provisional table staleness guard
-
----
-
-## Multi-Year Scenario Analysis
-
-```{r multiyear_demo, echo=TRUE, message=FALSE}
 library(dplyr)
-library(tibble)
+library(tidyr)
 
-# Example multi-year simulation comparing conversion strategies
-baseline_multi <- list(
+library(taxplanning) # for scenario_tax, run_conversion_sweep, others
+```
+
+# Overview
+
+This workbook is the **primary analysis document** for exploring:
+
+- **Roth conversion strategies** (single-year and multi-year)
+- **Donor-Advised Fund (DAF) gifting** offsets and avoided gains
+- **Multi-year simulations** with RMDs, asset mixes, glide paths, and withdrawal strategies
+- **Tax component diagnostics** (federal, state, NIIT, IRMAA, Social Security torpedo)
+- **Bracket threshold annotations** for effective rate visualization
+
+**Distinct from vignette**: This document is for **deep analysis and experimentation**. The package vignette (`portfolio_tax_planning`) provides curated demonstrations for users; this workbook is the researcher's canvas.
+
+**Quick Start**:
+1. Adjust parameters in **Section 1** below
+2. Run chunks sequentially or jump to specific analyses
+3. Export results via `export_multi_year()` for external validation
+
+---
+
+# 1. Parameter Control Block
+
+Edit these values to customize all downstream analyses.
+
+```{r parameters_personal}
+# === Filing Context ===
+tax_year <- 2025
+filing_status <- "MFJ"  # "SINGLE", "MFJ", "MFS", "HOH"
+age_primary <- 70
+age_spouse <- 68
+
+# === Income Baseline - Illustrative Values Only ===
+baseline_inputs <- list(
   wages = 0,
-  pensions = 35000,
+  pensions = 30000,
+  ira_distrib = 0,          # Will be overridden by RMD/conversion in scenarios
   other_income = 0,
-  ltcg = 5000,
-  ss_benefits = 48000,
-  tax_exempt_interest = 0,
+  ltcg = 0,                 # Long-term capital gains
+  ss_benefits = 40000,
+  tax_exempt_interest = 0,  # Affects IRMAA MAGI
   salt_paid = 10000,
   mortgage_int = 0,
   other_itemized = 0,
-  cash_charity = 3000,
-  stock_charity = 0
+  cash_charity = 2000,
+  stock_charity = 0         # Appreciated stock donated (avoid embedded gains)
 )
 
-# Strategy A: Aggressive early conversions
-strategy_a <- simulate_multi_year(
-  baseline_inputs = baseline_multi,
-  years = 10,
-  start_year = 2025,
-  filing_status = "MFJ",
-  age_primary = 72,
-  age_spouse = 70,
-  trad_ira_start = 800000,
-  roth_start = 200000,
-  conversion_schedule = c(100000, 80000, 60000, rep(40000, 7)),
-  growth_trad = 0.05,
-  growth_roth = 0.06,
-  rmd_age = 73
+# === IRA Starting Balances ===
+trad_ira_start <- 600000
+roth_start <- 150000
+taxable_start <- 100000    # For withdrawal ordering scenarios
+
+# === Asset Mix and Returns ===
+static_trad_mix <- c(stocks = 0.60, bonds = 0.30, cash = 0.10)
+static_roth_mix <- c(stocks = 0.80, bonds = 0.15, cash = 0.05)
+asset_returns <- c(stocks = 0.08, bonds = 0.03, cash = 0.01)
+
+# Glide path for asset mix (optional, for de-risking scenarios)
+glide_path <- list(
+  c(stocks = 0.60, bonds = 0.30, cash = 0.10),
+  c(stocks = 0.55, bonds = 0.35, cash = 0.10),
+  c(stocks = 0.50, bonds = 0.40, cash = 0.10),
+  c(stocks = 0.45, bonds = 0.45, cash = 0.10),
+  c(stocks = 0.42, bonds = 0.48, cash = 0.10)
 )
 
-# Strategy B: Moderate steady conversions
-strategy_b <- simulate_multi_year(
-  baseline_inputs = baseline_multi,
-  years = 10,
-  start_year = 2025,
-  filing_status = "MFJ",
-  age_primary = 72,
-  age_spouse = 70,
-  trad_ira_start = 800000,
-  roth_start = 200000,
-  conversion_schedule = rep(50000, 10),
-  growth_trad = 0.05,
-  growth_roth = 0.06,
-  rmd_age = 73
-)
+# at this point, source personal overrides if available
+params_path <- "data/parameters_personal.R"
+if (file.exists(params_path)) {
+  message("Using personal parameter overrides from ", params_path)
+  source(params_path)
+} else {
+  message("Using built-in demo parameters (no personal overrides found).")
+}
+```
 
-# Strategy C: Minimal conversions (RMD only)
-strategy_c <- simulate_multi_year(
-  baseline_inputs = baseline_multi,
-  years = 10,
-  start_year = 2025,
-  filing_status = "MFJ",
-  age_primary = 72,
-  age_spouse = 70,
-  trad_ira_start = 800000,
-  roth_start = 200000,
-  conversion_schedule = rep(0, 10),
-  growth_trad = 0.05,
-  growth_roth = 0.06,
-  rmd_age = 73
-)
+```{r parameters_general}
+# === Conversion and DAF Parameters ===
+conversion_amount <- 50000  # Single-year conversion for sweep
+daf_gift_amount <- 25000    # Appreciated stock gift
 
-comparison <- tibble(
-  year = strategy_a$year_index,
-  strat_a_cumul_tax = cumsum(strategy_a$total_tax_all),
-  strat_b_cumul_tax = cumsum(strategy_b$total_tax_all),
-  strat_c_cumul_tax = cumsum(strategy_c$total_tax_all),
-  strat_a_roth_end = strategy_a$roth_end,
-  strat_b_roth_end = strategy_b$roth_end,
-  strat_c_roth_end = strategy_c$roth_end,
-  strat_a_trad_end = strategy_a$trad_end,
-  strat_b_trad_end = strategy_b$trad_end,
-  strat_c_trad_end = strategy_c$trad_end
-)
+# Multi-year conversion schedule (years 1-10)
+conversion_schedule_moderate <- c(rep(30000, 5), rep(0, 5))
+conversion_schedule_aggressive <- c(rep(60000, 5), rep(0, 5))
 
-cat("Multi-Year Strategy Comparison Summary:\n")
-print(comparison %>% filter(year %in% c(1, 5, 10)), n = 20)
-
-cat("\n10-Year Totals:\n")
-cat(sprintf("Strategy A - Cumulative Tax: $%.0f, Final Roth: $%.0f, Final Trad: $%.0f\n",
-            tail(comparison$strat_a_cumul_tax, 1), tail(comparison$strat_a_roth_end, 1), tail(comparison$strat_a_trad_end, 1)))
-cat(sprintf("Strategy B - Cumulative Tax: $%.0f, Final Roth: $%.0f, Final Trad: $%.0f\n",
-            tail(comparison$strat_b_cumul_tax, 1), tail(comparison$strat_b_roth_end, 1), tail(comparison$strat_b_trad_end, 1)))
-cat(sprintf("Strategy C - Cumulative Tax: $%.0f, Final Roth: $%.0f, Final Trad: $%.0f\n",
-            tail(comparison$strat_c_cumul_tax, 1), tail(comparison$strat_c_roth_end, 1), tail(comparison$strat_c_trad_end, 1)))
+# === Simulation Parameters ===
+years_horizon <- 10
+inflation_rate <- 0.02
+withdrawal_strategy <- "fixed_percentage"  # "none", "fixed_percentage", "floor_ceiling", "rmd_only"
+withdrawal_rate <- 0.04                    # 4% rule
 ```
 
 ---
 
-## Next Steps
+# 2. Single-Year Scenario Analysis
 
-- [ ] Add Alternative Minimum Tax (AMT) calculation
-- [ ] Implement strategy optimizer (minimize cumulative tax or IRMAA exposure)
-- [ ] Export comparison CSV for external commercial software validation
-- [ ] Add IRMAA tables for SINGLE/MFS/HoH filing statuses
-- [ ] Refine senior bonus deduction phase-out logic
-- Adjust SALT logic if needed.
-- Extend to multi-year conversion strategy with IRA depletion modeling.
+Compare three scenarios for a single tax year:
+1. **Baseline**: No conversion, no extra giving
+2. **Roth Only**: Conversion without DAF offset
+3. **Roth + DAF**: Conversion with charitable gift to offset IRMAA MAGI
+
+```{r single_year_scenarios}
+# Baseline scenario
+baseline <- scenario_tax(
+  wages = baseline_inputs$wages,
+  pensions = baseline_inputs$pensions,
+  ira_distrib = 0,
+  roth_conversion = 0,
+  other_income = baseline_inputs$other_income,
+  ltcg = baseline_inputs$ltcg,
+  ss_benefits = baseline_inputs$ss_benefits,
+  tax_exempt_interest = baseline_inputs$tax_exempt_interest,
+  salt_paid = baseline_inputs$salt_paid,
+  mortgage_int = baseline_inputs$mortgage_int,
+  other_itemized = baseline_inputs$other_itemized,
+  cash_charity = baseline_inputs$cash_charity,
+  stock_charity = baseline_inputs$stock_charity,
+  filing_status = filing_status,
+  age_primary = age_primary,
+  age_spouse = age_spouse,
+  tax_year = tax_year
+)
+
+# Roth conversion only
+roth_only <- scenario_tax(
+  wages = baseline_inputs$wages,
+  pensions = baseline_inputs$pensions,
+  ira_distrib = 0,
+  roth_conversion = conversion_amount,
+  other_income = baseline_inputs$other_income,
+  ltcg = baseline_inputs$ltcg,
+  ss_benefits = baseline_inputs$ss_benefits,
+  tax_exempt_interest = baseline_inputs$tax_exempt_interest,
+  salt_paid = baseline_inputs$salt_paid,
+  mortgage_int = baseline_inputs$mortgage_int,
+  other_itemized = baseline_inputs$other_itemized,
+  cash_charity = baseline_inputs$cash_charity,
+  stock_charity = baseline_inputs$stock_charity,
+  filing_status = filing_status,
+  age_primary = age_primary,
+  age_spouse = age_spouse,
+  tax_year = tax_year
+)
+
+# Roth conversion + DAF gift
+roth_daf <- scenario_tax(
+  wages = baseline_inputs$wages,
+  pensions = baseline_inputs$pensions,
+  ira_distrib = 0,
+  roth_conversion = conversion_amount,
+  other_income = baseline_inputs$other_income,
+  ltcg = baseline_inputs$ltcg,
+  ss_benefits = baseline_inputs$ss_benefits,
+  tax_exempt_interest = baseline_inputs$tax_exempt_interest,
+  salt_paid = baseline_inputs$salt_paid,
+  mortgage_int = baseline_inputs$mortgage_int,
+  other_itemized = baseline_inputs$other_itemized,
+  cash_charity = baseline_inputs$cash_charity,
+  stock_charity = baseline_inputs$stock_charity + daf_gift_amount,  # Add DAF gift
+  filing_status = filing_status,
+  age_primary = age_primary,
+  age_spouse = age_spouse,
+  tax_year = tax_year
+)
+```
+
+```{r compare_single_year_scenarios}
+# Compare results
+comparison <- bind_rows(
+  baseline %>% mutate(scenario = "Baseline"),
+  roth_only %>% mutate(scenario = "Roth Only"),
+  roth_daf %>% mutate(scenario = "Roth + DAF")
+) %>%
+  select(scenario, agi, magi_irmaa, fed_income_tax, va_income_tax, niit, irmaa_cost, total_tax_all)
+
+knitr::kable(comparison, caption = "Single-year scenario comparison", digits = 0)
+```
+
+### Tax Savings from DAF Offset
+
+```{r daf_savings}
+incremental_tax <- roth_only$total_tax_all - baseline$total_tax_all
+daf_savings <- roth_only$total_tax_all - roth_daf$total_tax_all
+net_conversion_cost <- roth_daf$total_tax_all - baseline$total_tax_all
+
+cat("Incremental tax from $", scales::comma(conversion_amount), " conversion: $", 
+    scales::comma(round(incremental_tax)), "\n", sep = "")
+cat("Tax savings from $", scales::comma(daf_gift_amount), " DAF gift: $", 
+    scales::comma(round(daf_savings)), "\n", sep = "")
+cat("Net conversion cost after DAF offset: $", 
+    scales::comma(round(net_conversion_cost)), "\n", sep = "")
+cat("Effective rate on conversion (Roth + DAF): ", 
+    scales::percent(net_conversion_cost / conversion_amount, accuracy = 0.1), "\n", sep = "")
+```
 
 ---
 
-## 5. DAF Sweep Example and Visualizations
+# 3. Conversion Sweep with Bracket Annotations
 
-### DAF Parameters and Grid
-Here we illustrate how appreciated stock gifts to a DAF impact taxes via both the charitable deduction and avoided embedded gains (no LTCG, NIIT, or state tax on the donated gain).
+Sweep conversion amounts from \$0 to \$120k and visualize effective tax rates with bracket and IRMAA threshold overlays.
 
-```{r daf_sweep_example}
+```{r conversion_sweep}
+conv_seq <- seq(0, 120000, by = 5000)
+sweep <- run_conversion_sweep(
+  baseline_inputs = baseline_inputs,
+  conv_seq = conv_seq,
+  filing_status = filing_status,
+  age_primary = age_primary,
+  age_spouse = age_spouse,
+  tax_year = tax_year
+)
+
+sweep_df <- sweep$results
+cliffs <- sweep$irmaa_cliffs
+```
+
+## Effective Tax Rate with Annotations
+
+```{r sweep_plot_annotated, fig.width=8, fig.height=5}
+library(ggplot2)
+
+p <- ggplot(sweep_df, aes(x = roth_conversion)) +
+  geom_line(aes(y = eff_rate_on_conversion, color = "Including IRMAA"), linewidth = 1) +
+  geom_line(aes(y = eff_inc_tax_rate_on_conversion, color = "Excluding IRMAA"), 
+            linewidth = 1, linetype = "dashed") +
+  scale_color_manual(values = c("Including IRMAA" = "#1b6ca8", "Excluding IRMAA" = "#d95f02"), 
+                     name = "Effective Rate") +
+  scale_y_continuous(labels = scales::percent, limits = c(0, NA)) +
+  scale_x_continuous(breaks = seq(0, 120000, by = 20000), labels = scales::dollar_format()) +
+  labs(title = "Effective Tax Rate vs Conversion Amount (2025)",
+       subtitle = "With bracket thresholds (dashed grey) and IRMAA cliffs (dotted red)",
+       x = "Roth Conversion Amount ($)", y = "Effective Tax Rate") +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+# Add bracket threshold lines
+p <- annotate_brackets(p, tax_year, filing_status, color = "grey50", linetype = "dashed")
+
+# Add IRMAA cliff lines
+p <- annotate_irmaa_cliffs(p, tax_year, filing_status, color = "red", linetype = "dotted")
+
+print(p)
+```
+
+### Interpretation
+- **Grey dashed lines**: Federal ordinary income bracket transitions (10%, 12%, 22%, etc.)
+- **Red dotted lines**: IRMAA MAGI thresholds where Medicare surcharges jump
+- **Blue solid line**: Effective rate including IRMAA (shows discrete jumps at cliffs)
+- **Orange dashed line**: Effective rate excluding IRMAA (smoother, reflects bracket progression + SS torpedo)
+
+---
+
+# 4. Social Security Tax Torpedo Diagnostics
+
+Each dollar of conversion can pull additional Social Security benefits into taxation (up to 85% cap), amplifying the marginal rate.
+
+```{r ss_torpedo}
+baseline_ss_taxable <- sweep$baseline_row$ss_taxable
+
+sweep_df <- sweep_df %>%
+  mutate(
+    incremental_ss_taxable = ss_taxable - baseline_ss_taxable,
+    incr_ss_per_conversion = if_else(roth_conversion > 0, 
+                                      incremental_ss_taxable / roth_conversion, NA_real_),
+    amplification_factor = if_else(roth_conversion > 0, 1 + incr_ss_per_conversion, NA_real_)
+  )
+```
+
+```{r ss_torpedo_plot, fig.width=8, fig.height=5}
+ggplot(sweep_df, aes(x = roth_conversion)) +
+  geom_line(aes(y = incr_ss_per_conversion, color = "Incremental Taxable SS per $ Conversion"), 
+            linewidth = 1) +
+  geom_line(aes(y = amplification_factor - 1, color = "Amplification (Extra Income per $)"), 
+            linewidth = 1, linetype = "dashed") +
+  scale_color_manual(values = c("Incremental Taxable SS per $ Conversion" = "#1b6ca8", 
+                                 "Amplification (Extra Income per $)" = "#d95f02"), 
+                     name = "Metric") +
+  scale_x_continuous(breaks = seq(0, 120000, by = 20000), labels = scales::dollar_format()) +
+  scale_y_continuous(labels = scales::number_format(accuracy = 0.01)) +
+  labs(title = "Social Security Tax Torpedo Effect",
+       subtitle = "Hidden marginal rate: conversions pull SS into taxation until 85% cap",
+       x = "Roth Conversion Amount ($)", y = "Additional Taxable SS / Amplification") +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+---
+
+# 5. Multi-Year Conversion Scenarios
+
+Compare three conversion strategies over 10 years:
+1. **No Conversions**: Baseline RMD-only
+2. **Moderate**: \$30k/year for first 5 years
+3. **Aggressive**: \$60k/year for first 5 years
+
+```{r multi_year_simulations}
+sim_none <- simulate_multi_year(
+  baseline_inputs = baseline_inputs,
+  years = years_horizon,
+  start_year = tax_year,
+  filing_status = filing_status,
+  age_primary = age_primary,
+  age_spouse = age_spouse,
+  trad_ira_start = trad_ira_start,
+  roth_start = roth_start,
+  conversion_schedule = rep(0, years_horizon),
+  asset_expected_returns = asset_returns,
+  trad_asset_mix = static_trad_mix,
+  roth_asset_mix = static_roth_mix,
+  inflation_rate = inflation_rate,
+  withdrawal_strategy = "none"
+)
+
+sim_moderate <- simulate_multi_year(
+  baseline_inputs = baseline_inputs,
+  years = years_horizon,
+  start_year = tax_year,
+  filing_status = filing_status,
+  age_primary = age_primary,
+  age_spouse = age_spouse,
+  trad_ira_start = trad_ira_start,
+  roth_start = roth_start,
+  conversion_schedule = conversion_schedule_moderate,
+  asset_expected_returns = asset_returns,
+  trad_asset_mix = static_trad_mix,
+  roth_asset_mix = static_roth_mix,
+  inflation_rate = inflation_rate,
+  withdrawal_strategy = "none"
+)
+
+sim_aggressive <- simulate_multi_year(
+  baseline_inputs = baseline_inputs,
+  years = years_horizon,
+  start_year = tax_year,
+  filing_status = filing_status,
+  age_primary = age_primary,
+  age_spouse = age_spouse,
+  trad_ira_start = trad_ira_start,
+  roth_start = roth_start,
+  conversion_schedule = conversion_schedule_aggressive,
+  asset_expected_returns = asset_returns,
+  trad_asset_mix = static_trad_mix,
+  roth_asset_mix = static_roth_mix,
+  inflation_rate = inflation_rate,
+  withdrawal_strategy = "none"
+)
+
+sim_none$plan <- "No Conversions"
+sim_moderate$plan <- "Moderate ($30k yrs 1-5)"
+sim_aggressive$plan <- "Aggressive ($60k yrs 1-5)"
+
+conv_results <- bind_rows(sim_none, sim_moderate, sim_aggressive)
+conv_results$cumulative_tax <- ave(conv_results$total_tax_all, conv_results$plan, FUN = cumsum)
+```
+
+## Balance Evolution
+
+```{r balance_plots, fig.width=8, fig.height=5}
+ggplot(conv_results, aes(x = tax_year, color = plan)) +
+  geom_line(aes(y = trad_end), linewidth = 1) +
+  geom_point(aes(y = trad_end), size = 2) +
+  labs(title = "Traditional IRA Balance Over Time",
+       subtitle = "Conversions reduce balance, lowering future RMDs",
+       y = "Traditional IRA End Balance ($)", x = "Tax Year", color = "Strategy") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(conv_results$tax_year)) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+ggplot(conv_results, aes(x = tax_year, color = plan)) +
+  geom_line(aes(y = roth_end), linewidth = 1) +
+  geom_point(aes(y = roth_end), size = 2) +
+  labs(title = "Roth IRA Balance Over Time",
+       subtitle = "Earlier conversions compound tax-free",
+       y = "Roth IRA End Balance ($)", x = "Tax Year", color = "Strategy") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(conv_results$tax_year)) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+## Cumulative Tax Burden
+
+```{r cumulative_tax, fig.width=8, fig.height=5}
+ggplot(conv_results, aes(x = tax_year, y = cumulative_tax, color = plan)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  labs(title = "Cumulative Taxes Paid",
+       subtitle = "Aggressive conversions front-load taxes; gap narrows over horizon",
+       y = "Cumulative Tax ($)", x = "Tax Year", color = "Strategy") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(conv_results$tax_year)) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+---
+
+# 6. DAF Conversion Grid
+
+Sweep both conversion amounts and DAF gifts to visualize tax offsets.
+
+```{r daf_grid}
 # Define sequences (coarse for demo)
-conv_seq_demo <- seq(0, 200000, by = 20000)
-daf_cash_seq_demo <- c(0, 5000, 10000)
-daf_stock_fmv_seq_demo <- c(0, 25000, 50000, 100000)
-daf_stock_basis_demo <- 40000  # adjust to model higher embedded gains
+conv_seq_demo <- seq(0, 200000, by = 10000)
+daf_cash_seq_demo <- c(5000)
+daf_stock_fmv_seq_demo <- seq(0, 100000, by = 10000)
+daf_stock_basis_demo <- 40000  # adjust to model higher embedded gains. Refine for some stocks having higher embedded gains
 
-daf_results <- run_daf_conversion_grid(
+daf_grid <- run_daf_conversion_grid(
   baseline_inputs = baseline_inputs,
   conv_seq = conv_seq_demo,
   daf_cash_seq = daf_cash_seq_demo,
@@ -693,24 +441,63 @@ daf_results <- run_daf_conversion_grid(
   age_spouse = age_spouse,
   tax_year = tax_year
 )
-
-knitr::kable(
-  daf_results %>%
-    dplyr::select(
-      roth_conversion, daf_cash, daf_stock_fmv,
-      incremental_tax_vs_baseline, eff_rate_on_conversion,
-      avoided_fed_ltcg, avoided_niit, avoided_state
-    ) %>% head(12),
-  caption = "DAF grid sample (first 12 rows)"
-)
 ```
 
-### Heatmap: Incremental Tax vs Baseline
-```{r daf_heatmap}
-plot_daf_offset_heatmap(daf_results)
+```{r daf_heatmap, fig.width=9, fig.height=6}
+plot_daf_offset_heatmap(daf_grid, show_baseline_contour = TRUE)
 ```
 
-### Notes
-- If `daf_stock_basis` is close to FMV, avoided taxes are small; if basis is low vs FMV, avoided taxes are larger.
-- NIIT avoidance occurs only when MAGI exceeds the NIIT threshold.
-- Itemized vs standard choice affects the marginal value of the deduction.
+### Interpretation
+- **Color intensity**: Incremental tax vs baseline (darker = higher tax)
+- **Black contour**: Zero-tax-increase line (where DAF gift fully offsets conversion tax)
+- **White contour**: Baseline tax level
+
+---
+
+# 7. Export Results for External Analysis
+
+```{r export_example, eval=FALSE}
+# Export moderate conversion scenario to CSV
+export_multi_year(sim_moderate, path = "conv_moderate_output.csv")
+
+# Export all three scenarios
+export_multi_year(conv_results, path = "conv_all_scenarios.csv")
+```
+
+---
+
+# 8. Future Analyses (Placeholders)
+
+## Tax-Aware Withdrawal Ordering
+
+(Coming soon: heuristic prototype evaluating marginal rate impact + IRMAA risk)
+
+## Conversion Schedule Optimizer
+
+(Coming soon: search over schedules to minimize lifetime tax PV subject to RMD/spending constraints)
+
+## Monte Carlo Stochastic Returns
+
+(Coming soon: multi-path simulations with asset correlation matrices and sequence-of-returns risk)
+
+---
+
+# Appendix: Package Documentation References
+
+For detailed function signatures and parameter definitions, see:
+
+- `?scenario_tax` — Single-year tax computation
+- `?simulate_multi_year` — Multi-year IRA evolution with RMDs
+- `?run_conversion_sweep` — Conversion amount sweep with effective rates
+- `?run_daf_conversion_grid` — 2D DAF + conversion grid
+- `?export_multi_year` — CSV export helper
+- `?get_bracket_breakpoints` — Bracket threshold helper
+- `?get_irmaa_cliffs` — IRMAA tier helper
+- `?annotate_brackets` — ggplot2 bracket annotation
+- `?annotate_irmaa_cliffs` — ggplot2 IRMAA cliff annotation
+
+See vignette `portfolio_tax_planning` for curated demonstrations and narrative explanations.
+
+---
+
+**Document Status**: Active development workbook (Dec 2025). Parameter block and core analyses operational; optimizer and tax-aware ordering sections are placeholders for future implementation.
