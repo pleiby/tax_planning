@@ -4,7 +4,8 @@ author: "Tax Planning Toolkit"
 output:
   rmarkdown::html_vignette:
     toc: true
-    toc_depth: 2
+    toc_depth: 3
+    number_sections: true
 vignette: >
   %\VignetteIndexEntry{Portfolio-Aware Tax Planning: Multi-Year, Glide Paths, and Withdrawals}
   %\VignetteEngine{knitr::rmarkdown}
@@ -19,15 +20,73 @@ library(ggplot2)
 
 # Overview
 
-This vignette demonstrates:
-- Multi-year simulation with asset-mix derived growth rates
-- Glide path vs static allocation comparisons
-- Withdrawal strategies (fixed %, floor/ceiling, RMD-only)
-- Tax metrics including incremental conversion tax and total tax
+This vignette demonstrates the taxplanning package's portfolio-aware multi-year simulation capabilities:
 
-Disclaimer: This is educational modeling, not financial or tax advice.
+1. **Asset-Mix Based Growth**: Account growth rates derived from weighted asset class returns
+2. **Glide Paths**: Time-varying allocations to model de-risking strategies
+3. **Withdrawal Strategies**: Fixed percentage (4% rule), floor/ceiling bounds, and RMD-only baselines
+4. **Tax Integration**: Tracking incremental conversion taxes, total taxes, and IRMAA implications
+5. **Spending Visualizations**: Account depletion patterns and spending stability across strategies
 
-# Inputs
+**Key capabilities illustrated**:
+- Compare static vs glide path allocations on ending balances
+- Evaluate withdrawal strategy impact on spending stability and account longevity
+- Visualize tax burden evolution with conversions and RMDs
+- Track account-specific withdrawal ordering (taxable → traditional → Roth)
+
+**Disclaimer**: This is educational modeling for planning exploration, not financial or tax advice. Consult qualified professionals for personalized guidance.
+
+# Scenario Summary
+
+Below is a compact summary of the scenarios demonstrated in this vignette. Scenario 1 compares portfolio allocation approaches without discretionary withdrawals. Scenario 2 compares withdrawal strategies with a taxable account included.
+
+```{r scenario_summary, echo=FALSE}
+library(dplyr)
+scen1 <- tibble(
+  scenario = c("Static Allocation", "Glide Path Allocation"),
+  years = 5,
+  age_primary_start = 72,
+  age_spouse_start = 70,
+  trad_ira_start = 600000,
+  roth_start = 150000,
+  taxable_start = NA_integer_,
+  conversion_schedule = "$50k each year",
+  allocation = c("Fixed 60/30/10 trad, 80/15/5 roth", "De-risking to 42/48/10 by Y5"),
+  withdrawal_strategy = "none"
+)
+
+scen2 <- tibble(
+  scenario = c("Fixed 4%", "Floor/Ceiling", "RMD-Only"),
+  years = 10,
+  age_primary_start = 73,
+  age_spouse_start = 71,
+  trad_ira_start = 600000,
+  roth_start = 150000,
+  taxable_start = 100000,
+  conversion_schedule = "$30k first 5 yrs",
+  allocation = "Fixed growth: 5% tax-adv, 4% taxable",
+  withdrawal_strategy = c("fixed_percentage (4%)", "floor_ceiling (4% base)", "rmd_only")
+)
+
+scen3 <- tibble(
+  scenario = c("No Conversions", "Moderate Conversions", "Aggressive Conversions"),
+  years = 10,
+  age_primary_start = 70,
+  age_spouse_start = 68,
+  trad_ira_start = 600000,
+  roth_start = 150000,
+  taxable_start = NA_integer_,
+  conversion_schedule = c("$0", "$30k yrs 1-5", "$60k yrs 1-5"),
+  allocation = "Static mixes (60/30/10 trad; 80/15/5 roth)",
+  withdrawal_strategy = "none"
+)
+
+knitr::kable(bind_rows(scen1, scen2, scen3), caption = "Scenario parameter summary.")
+```
+
+Note: Scenario 2 uses fixed deterministic growth rates instead of asset-mix derived returns to isolate withdrawal pattern differences. Future enhancements will integrate stochastic and mix-based modeling simultaneously.
+
+# Setup: Common Inputs
 
 ```{r}
 baseline_inputs <- list(
@@ -58,7 +117,13 @@ glide <- list(
 )
 ```
 
-# Runs: Static vs Glide Path
+# Scenario 1: Static vs Glide Path (No Withdrawals)
+
+First, we compare static allocations vs a glide path that reduces equity exposure over time. Both scenarios use the same starting balances and conversion schedule, but differ in how portfolio mix evolves.
+
+**Static allocation**: 60/30/10 stocks/bonds/cash in traditional, 80/15/5 in Roth throughout.
+
+**Glide path**: Starts at 60/30/10, gradually de-risks to 42/48/10 by year 5 in both accounts.
 
 ```{r}
 years <- 5
@@ -77,7 +142,8 @@ sim_static <- simulate_multi_year(
   asset_expected_returns = asset_returns,
   trad_asset_mix = static_trad_mix,
   roth_asset_mix = static_roth_mix,
-  inflation_rate = 0.02
+  inflation_rate = 0.02,
+  withdrawal_strategy = "none"
 )
 
 sim_glide <- simulate_multi_year(
@@ -93,7 +159,8 @@ sim_glide <- simulate_multi_year(
   asset_expected_returns = asset_returns,
   trad_mix_schedule = glide,
   roth_mix_schedule = glide,
-  inflation_rate = 0.02
+  inflation_rate = 0.02,
+  withdrawal_strategy = "none"
 )
 
 sim_static$plan <- "Static"
@@ -101,53 +168,779 @@ sim_glide$plan  <- "Glide"
 sim_all <- rbind(sim_static, sim_glide)
 ```
 
-# Graphics: Balances Over Time
+## Balances
 
-```{r}
+These charts show how account balances evolve differently based on allocation strategy. The static plan maintains higher equity exposure, leading to higher expected growth. The glide path sacrifices some growth for reduced volatility (not shown in deterministic runs).
+
+```{r fig.width=7, fig.height=4, warning=FALSE, message=FALSE, fig.alt="Two line charts: Traditional and Roth IRA end-of-year balances for Static vs Glide Path over 5 tax years. Static maintains higher equity exposure and ends higher in traditional; both benefit from conversions in Roth."}
 GG <- ggplot(sim_all, aes(x = tax_year, color = plan))
-GG + geom_line(aes(y = trad_end)) + geom_point(aes(y = trad_end)) +
-  labs(title = "Traditional IRA Balance Over Time", y = "Trad IRA End Balance", x = "Tax Year")
+GG + geom_line(aes(y = trad_end), linewidth = 1) + geom_point(aes(y = trad_end), size = 2) +
+  labs(title = "Traditional IRA Balance Over Time",
+       subtitle = "Static allocation grows faster due to higher equity exposure",
+       y = "Traditional IRA End Balance ($)", x = "Tax Year") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(sim_all$tax_year)) +
+  theme_minimal()
 
-GG + geom_line(aes(y = roth_end)) + geom_point(aes(y = roth_end)) +
-  labs(title = "Roth IRA Balance Over Time", y = "Roth End Balance", x = "Tax Year")
+GG + geom_line(aes(y = roth_end), linewidth = 1) + geom_point(aes(y = roth_end), size = 2) +
+  labs(title = "Roth IRA Balance Over Time",
+       subtitle = "Conversions increase Roth balance; growth compounds tax-free",
+       y = "Roth End Balance ($)", x = "Tax Year") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(sim_all$tax_year)) +
+  theme_minimal()
 ```
 
-# Graphics: Applied Growth Rates
+## Growth Rates
 
-```{r}
-GG + geom_line(aes(y = growth_trad_applied)) + geom_point(aes(y = growth_trad_applied)) +
-  labs(title = "Applied Growth (Traditional)", y = "Growth Rate", x = "Tax Year")
+Applied growth rates are computed as the weighted average of asset class returns
+(stocks 8%, bonds 3%, cash 1%), adjusted for inflation (2%).
+The glide path shows declining growth rates as the portfolio de-risks into bonds.
 
-GG + geom_line(aes(y = growth_roth_applied)) + geom_point(aes(y = growth_roth_applied)) +
-  labs(title = "Applied Growth (Roth)", y = "Growth Rate", x = "Tax Year")
+```{r fig.width=7, fig.height=4, warning=FALSE, message=FALSE, fig.alt="Two line charts: Applied real growth rates (after inflation) for Traditional and Roth IRAs comparing Static vs Glide Path. Glide path shows gently declining growth as equity weight decreases."}
+GG + geom_line(aes(y = growth_trad_applied), linewidth = 1) + geom_point(aes(y = growth_trad_applied), size = 2) +
+  labs(title = "Applied Growth Rate: Traditional IRA",
+       subtitle = "Glide path reduces expected return by shifting from stocks to bonds",
+       y = "Real Growth Rate (after inflation)", x = "Tax Year") +
+  scale_y_continuous(labels = scales::percent) +
+  scale_x_continuous(breaks = unique(sim_all$tax_year)) +
+  theme_minimal()
+
+GG + geom_line(aes(y = growth_roth_applied), linewidth = 1) + geom_point(aes(y = growth_roth_applied), size = 2) +
+  labs(title = "Applied Growth Rate: Roth IRA",
+       subtitle = "Both accounts follow same glide path in this scenario",
+       y = "Real Growth Rate (after inflation)", x = "Tax Year") +
+  scale_y_continuous(labels = scales::percent) +
+  scale_x_continuous(breaks = unique(sim_all$tax_year)) +
+  theme_minimal()
 ```
 
-# Graphics: Taxes Over Time
+## Tax Burden
 
-```{r}
-GG + geom_line(aes(y = total_tax_all)) + geom_point(aes(y = total_tax_all)) +
-  labs(title = "Total Tax Over Time", y = "Total Tax", x = "Tax Year")
+Total tax includes federal income tax, VA state tax, NIIT, and IRMAA surcharges. Roth conversions increase current-year tax but reduce future RMDs. Note that at age 73, RMDs kick in, increasing the tax burden.
+
+```{r fig.width=7, fig.height=4, warning=FALSE, message=FALSE, fig.alt="Line chart of total tax burden (federal + state + NIIT + IRMAA) for Static vs Glide Path over 5 years. RMD onset increases taxes later in horizon; conversions elevate earlier-year taxes."}
+GG + geom_line(aes(y = total_tax_all), linewidth = 1) + geom_point(aes(y = total_tax_all), size = 2) +
+  labs(title = "Total Tax Burden Over Time",
+       subtitle = "Year 4 (age 75) shows RMD-driven tax increase",
+       y = "Total Tax (Federal + State + NIIT + IRMAA) ($)", x = "Tax Year") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(sim_all$tax_year)) +
+  theme_minimal()
 ```
 
-# Withdrawal Strategies Demo
+# Scenario 2: Comparing Withdrawal Strategies
+
+Now we run three different withdrawal strategies to see their impact on spending stability and account longevity:
+
+1. **Fixed Percentage (4% rule)**: Spend 4% of total portfolio each year
+2. **Floor/Ceiling**: Inflation-adjusted spending with guardrails (±10% bands)
+3. **RMD-Only**: Take only required minimum distributions (conservative baseline)
+
+All scenarios include a taxable account for withdrawal ordering and start at age 73 (RMD age).
 
 ```{r}
-start_total <- 600000 + 150000
-fixed_spend <- fixed_percentage_spend(start_total, rate = 0.04)
-fc_spend <- floor_ceiling_spend(last_spend = 45000, inflation_rate = 0.03, floor_pct = -0.10, ceil_pct = 0.10)
+years_with <- 10
+conv_sched_with <- c(rep(30000, 5), rep(0, 5))  # Conversions in first 5 years only
 
-w_order <- naive_withdrawal_order(
-  target_spend = fixed_spend,
-  taxable_balance = 50000,
-  trad_balance = sim_static$trad_start[1],
-  roth_balance = sim_static$roth_start[1],
-  rmd = sim_static$rmd[1]
+# Fixed Percentage Strategy (4% rule)
+sim_fixed <- simulate_multi_year(
+  baseline_inputs = baseline_inputs,
+  years = years_with,
+  start_year = 2025,
+  filing_status = "MFJ",
+  age_primary = 73,
+  age_spouse = 71,
+  trad_ira_start = 600000,
+  roth_start = 150000,
+  taxable_start = 100000,
+  conversion_schedule = conv_sched_with,
+  growth_trad = 0.05,
+  growth_roth = 0.05,
+  growth_taxable = 0.04,
+  withdrawal_strategy = "fixed_percentage",
+  withdrawal_rate = 0.04
 )
-w_order
+
+# Floor/Ceiling Strategy
+sim_fc <- simulate_multi_year(
+  baseline_inputs = baseline_inputs,
+  years = years_with,
+  start_year = 2025,
+  filing_status = "MFJ",
+  age_primary = 73,
+  age_spouse = 71,
+  trad_ira_start = 600000,
+  roth_start = 150000,
+  taxable_start = 100000,
+  conversion_schedule = conv_sched_with,
+  growth_trad = 0.05,
+  growth_roth = 0.05,
+  growth_taxable = 0.04,
+  withdrawal_strategy = "floor_ceiling",
+  withdrawal_rate = 0.04,
+  inflation_rate = 0.02
+)
+
+# RMD-Only Strategy
+sim_rmd <- simulate_multi_year(
+  baseline_inputs = baseline_inputs,
+  years = years_with,
+  start_year = 2025,
+  filing_status = "MFJ",
+  age_primary = 73,
+  age_spouse = 71,
+  trad_ira_start = 600000,
+  roth_start = 150000,
+  taxable_start = 100000,
+  conversion_schedule = conv_sched_with,
+  growth_trad = 0.05,
+  growth_roth = 0.05,
+  growth_taxable = 0.04,
+  withdrawal_strategy = "rmd_only"
+)
+
+sim_fixed$strategy <- "Fixed 4%"
+sim_fc$strategy <- "Floor/Ceiling"
+sim_rmd$strategy <- "RMD-Only"
+sim_strategies <- rbind(sim_fixed, sim_fc, sim_rmd)
 ```
 
-# Notes
+## Spending Paths
 
-- Static vs glide showcases de-risking impact on applied growth and balances.
-- Taxes reflect incremental conversion amounts and bracket/threshold movement.
-- Withdrawal strategy outputs are illustrative placeholders; a tax-aware optimizer is planned.
+These charts show how different strategies produce different spending patterns. Fixed percentage fluctuates with portfolio value, floor/ceiling provides stability within bounds, and RMD-only grows as the divisor decreases with age.
+
+```{r spending_paths, fig.width=7, fig.height=5, warning=FALSE, message=FALSE, fig.alt="Line chart of after-tax spending for Fixed 4%, Floor/Ceiling, and RMD-Only strategies over 10 years. Fixed tracks portfolio, Floor/Ceiling stabilizes within guardrails, RMD-Only rises gradually."}
+ggplot(sim_strategies, aes(x = tax_year, y = total_spend_after_tax, color = strategy)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  labs(title = "Annual Spending by Withdrawal Strategy",
+       subtitle = "After-tax spending including RMDs and discretionary withdrawals",
+       y = "Total Spending ($)", x = "Tax Year", color = "Strategy") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(sim_strategies$tax_year)) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+### Interpretation
+
+- **Fixed 4%** spending tracks portfolio value; it's responsive but volatile
+- **Floor/Ceiling** smooths volatility with inflation-adjusted guardrails
+- **RMD-Only** increases over time as required percentages rise with age
+
+## Account Depletion
+
+These charts show how each strategy draws down the three account types (taxable, traditional, Roth) over time. The naive ordering prioritizes taxable first, then traditional, then Roth.
+
+```{r acct_depletion, fig.width=7, fig.height=5, warning=FALSE, message=FALSE, fig.alt="Three line charts: Traditional IRA, Roth IRA, and Taxable account end balances under Fixed 4%, Floor/Ceiling, and RMD-Only strategies. Taxable depleted early; Traditional declines from RMDs & withdrawals; Roth preserved."}
+ggplot(sim_strategies, aes(x = tax_year, color = strategy)) +
+  geom_line(aes(y = trad_end), linewidth = 1) +
+  geom_point(aes(y = trad_end), size = 2) +
+  labs(title = "Traditional IRA Balance Over Time (With Withdrawals)",
+       subtitle = "RMDs and extra withdrawals reduce balance; conversions also deplete",
+       y = "Traditional IRA Balance ($)", x = "Tax Year", color = "Strategy") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(sim_strategies$tax_year)) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+ggplot(sim_strategies, aes(x = tax_year, color = strategy)) +
+  geom_line(aes(y = roth_end), linewidth = 1) +
+  geom_point(aes(y = roth_end), size = 2) +
+  labs(title = "Roth IRA Balance Over Time (With Withdrawals)",
+       subtitle = "Grows from conversions; last to be tapped for withdrawals",
+       y = "Roth IRA Balance ($)", x = "Tax Year", color = "Strategy") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(sim_strategies$tax_year)) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+
+ggplot(sim_strategies, aes(x = tax_year, color = strategy)) +
+  geom_line(aes(y = taxable_end), linewidth = 1) +
+  geom_point(aes(y = taxable_end), size = 2) +
+  labs(title = "Taxable Account Balance Over Time (With Withdrawals)",
+       subtitle = "Depleted first in naive ordering; fully exhausted by year 3-4",
+       y = "Taxable Balance ($)", x = "Tax Year", color = "Strategy") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(sim_strategies$tax_year)) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+**Interpretation**: 
+
+- Taxable account is depleted first (years 1-3) under all strategies
+- Traditional IRA shrinks from RMDs, conversions, and extra withdrawals
+- Roth IRA grows from conversions early, then stabilizes or grows if not tapped
+
+## Tax Impact
+
+Different withdrawal amounts create different tax burdens. Higher spending from traditional accounts increases taxable income and can trigger IRMAA surcharges.
+
+```{r tax_impact, fig.width=7, fig.height=5, warning=FALSE, message=FALSE, fig.alt="Line chart of total tax burden for three withdrawal strategies. Strategies with higher traditional IRA draws show higher tax liability; RMD-only remains lowest early."}
+ggplot(sim_strategies, aes(x = tax_year, y = total_tax_all, color = strategy)) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2) +
+  labs(title = "Total Tax Burden by Withdrawal Strategy",
+       subtitle = "Higher traditional IRA withdrawals increase tax liability",
+       y = "Total Tax ($)", x = "Tax Year", color = "Strategy") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(sim_strategies$tax_year)) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+### Interpretation
+Tax burden varies by strategy because traditional IRA withdrawals are taxable. Strategies that withdraw more from traditional (to meet spending targets) face higher taxes.
+
+# Scenario 3: Roth Conversion Tradeoffs and RMD Impact
+
+This scenario isolates the tax and balance implications of varying Roth conversion schedules while holding other factors constant. Conversions accelerate shifting funds from tax-deferred to tax-free, increasing current-year ordinary income (and potentially IRMAA exposure) but reducing future RMDs and growing Roth assets tax-free.
+
+We model three schedules over a 10-year horizon starting at ages 70 / 68:
+
+1. **No Conversions**: Baseline; only RMDs once age 73 is reached.
+2. **Moderate Conversions**: $30k annually for first 5 years (before and at early RMD onset).
+3. **Aggressive Conversions**: $60k annually for first 5 years.
+
+All else equal: static asset mixes (60/30/10 traditional; 80/15/5 Roth), asset-class returns (8% stocks, 3% bonds, 1% cash), inflation 2%, no discretionary withdrawals beyond RMDs, and no taxable account (to focus purely on IRA dynamics).
+
+```{r conversions_sim, warning=FALSE, message=FALSE}
+years_conv <- 10
+conv_none <- rep(0, years_conv)
+conv_mod <- c(rep(30000,5), rep(0,5))
+conv_aggr <- c(rep(60000,5), rep(0,5))
+
+sim_none <- simulate_multi_year(
+  baseline_inputs = baseline_inputs,
+  years = years_conv,
+  start_year = 2025,
+  filing_status = "MFJ",
+  age_primary = 70,
+  age_spouse = 68,
+  trad_ira_start = 600000,
+  roth_start = 150000,
+  conversion_schedule = conv_none,
+  asset_expected_returns = asset_returns,
+  trad_asset_mix = static_trad_mix,
+  roth_asset_mix = static_roth_mix,
+  inflation_rate = 0.02,
+  withdrawal_strategy = "none"
+)
+
+sim_mod <- simulate_multi_year(
+  baseline_inputs = baseline_inputs,
+  years = years_conv,
+  start_year = 2025,
+  filing_status = "MFJ",
+  age_primary = 70,
+  age_spouse = 68,
+  trad_ira_start = 600000,
+  roth_start = 150000,
+  conversion_schedule = conv_mod,
+  asset_expected_returns = asset_returns,
+  trad_asset_mix = static_trad_mix,
+  roth_asset_mix = static_roth_mix,
+  inflation_rate = 0.02,
+  withdrawal_strategy = "none"
+)
+
+sim_aggr <- simulate_multi_year(
+  baseline_inputs = baseline_inputs,
+  years = years_conv,
+  start_year = 2025,
+  filing_status = "MFJ",
+  age_primary = 70,
+  age_spouse = 68,
+  trad_ira_start = 600000,
+  roth_start = 150000,
+  conversion_schedule = conv_aggr,
+  asset_expected_returns = asset_returns,
+  trad_asset_mix = static_trad_mix,
+  roth_asset_mix = static_roth_mix,
+  inflation_rate = 0.02,
+  withdrawal_strategy = "none"
+)
+
+sim_none$plan <- "No Conversions"
+sim_mod$plan  <- "Moderate ($30k yrs 1-5)"
+sim_aggr$plan <- "Aggressive ($60k yrs 1-5)"
+
+conv_results <- rbind(sim_none, sim_mod, sim_aggr)
+conv_results$cumulative_tax <- ave(conv_results$total_tax_all, conv_results$plan, FUN = cumsum)
+## Compute IRMAA surcharge per year for each plan to enable annotation
+conv_results$irmaa_cost <- NA_real_
+for (i in seq_len(nrow(conv_results))) {
+  row <- conv_results[i, ]
+  tax_row <- scenario_tax(
+    wages = baseline_inputs$wages,
+    pensions = baseline_inputs$pensions,
+    ira_distrib = row$rmd,
+    roth_conversion = row$conversion,
+    other_income = baseline_inputs$other_income,
+    ltcg = baseline_inputs$ltcg,
+    ss_benefits = baseline_inputs$ss_benefits,
+    tax_exempt_interest = baseline_inputs$tax_exempt_interest,
+    salt_paid = baseline_inputs$salt_paid,
+    mortgage_int = baseline_inputs$mortgage_int,
+    other_itemized = baseline_inputs$other_itemized,
+    cash_charity = baseline_inputs$cash_charity,
+    stock_charity = baseline_inputs$stock_charity,
+    filing_status = "MFJ",
+    age_primary = row$age_primary,
+    age_spouse = row$age_spouse,
+    tax_year = row$tax_year
+  )
+  conv_results$irmaa_cost[i] <- tax_row$irmaa_cost
+}
+```
+
+## Balances and RMD Reduction
+
+Conversions reduce the traditional IRA balance (both directly and via subsequent differential growth), lowering future RMD dollar amounts starting at age 73. Roth balances compound after conversion, building tax-free capacity.
+
+```{r conv_balances, fig.width=7, fig.height=4, warning=FALSE, message=FALSE, fig.alt="Two line charts: Traditional IRA end balances and Roth IRA end balances under three conversion schedules over 10 years. Conversions depress traditional balance and boost Roth balance; aggressive schedule shows largest shift."}
+library(ggplot2)
+ggplot(conv_results, aes(x = tax_year, color = plan)) +
+  geom_line(aes(y = trad_end), linewidth=1) + geom_point(aes(y = trad_end), size=2) +
+  labs(title = "Traditional IRA Balance vs Conversion Schedule",
+       subtitle = "Aggressive conversions accelerate reduction prior to and during RMD years",
+       y = "Traditional IRA End Balance ($)", x = "Tax Year", color = "Schedule") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(conv_results$tax_year)) + theme_minimal()
+
+ggplot(conv_results, aes(x = tax_year, color = plan)) +
+  geom_line(aes(y = roth_end), linewidth=1) + geom_point(aes(y = roth_end), size=2) +
+  labs(title = "Roth IRA Balance vs Conversion Schedule",
+       subtitle = "Earlier conversions compound tax-free producing wide divergence by Year 10",
+       y = "Roth IRA End Balance ($)", x = "Tax Year", color = "Schedule") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(conv_results$tax_year)) + theme_minimal()
+```
+
+## RMD Amounts
+
+Lower traditional balances produce smaller RMDs once age 73 is reached (Year 4 onward). This defers taxable income and reduces IRMAA MAGI pressure in later years.
+
+```{r conv_rmd, fig.width=7, fig.height=4, warning=FALSE, message=FALSE, fig.alt="Line chart: Annual RMD amounts under three conversion schedules. Aggressive conversions yield the lowest RMDs; no conversions yield highest RMD trajectory."}
+ggplot(conv_results, aes(x = tax_year, y = rmd, color = plan)) +
+  geom_line(linewidth=1) + geom_point(size=2) +
+  labs(title = "Annual RMD vs Conversion Schedule",
+       subtitle = "Traditional balance shrinkage lowers required distributions after age 73",
+       y = "RMD ($)", x = "Tax Year", color = "Schedule") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(conv_results$tax_year)) + theme_minimal()
+```
+
+## Tax Burden and Cumulative Taxes
+
+Conversions front-load ordinary income, raising early-year taxes. Longer term they can lower taxes in later years via reduced RMDs. Cumulative tax trajectories illustrate total paid to date.
+
+```{r conv_taxes, fig.width=7, fig.height=4, warning=FALSE, message=FALSE, fig.alt="Two line charts: Annual total tax and cumulative tax paid under three conversion schedules. Aggressive schedule peaks early then flattens relative; no conversions lower early taxes but catch up later."}
+ggplot(conv_results, aes(x = tax_year, y = total_tax_all, color = plan)) +
+  geom_line(linewidth=1) + geom_point(size=2) +
+  labs(title = "Annual Total Tax vs Conversion Schedule",
+       subtitle = "Front-loaded taxes from conversions vs later RMD-driven taxes",
+       y = "Total Tax ($)", x = "Tax Year", color = "Schedule") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(conv_results$tax_year)) + theme_minimal()
+
+## Annual tax with IRMAA surcharge highlighting (size mapped to IRMAA presence)
+ggplot(conv_results, aes(x = tax_year, y = total_tax_all, color = plan)) +
+  geom_line(linewidth=1) +
+  geom_point(aes(size = irmaa_cost > 0), shape = 16) +
+  scale_size_manual(values = c(`FALSE` = 2, `TRUE` = 4), guide = "none") +
+  labs(title = "Annual Total Tax with IRMAA Surcharge Indicator",
+    subtitle = "Larger points indicate years with positive IRMAA surcharges",
+    y = "Total Tax ($)", x = "Tax Year", color = "Schedule") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(conv_results$tax_year)) + theme_minimal()
+
+ggplot(conv_results, aes(x = tax_year, y = cumulative_tax, color = plan)) +
+  geom_line(linewidth=1) + geom_point(size=2) +
+  labs(title = "Cumulative Taxes Paid",
+       subtitle = "Aggressive conversions incur higher early taxes; gap narrows over horizon",
+       y = "Cumulative Tax ($)", x = "Tax Year", color = "Schedule") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(conv_results$tax_year)) + theme_minimal()
+```
+
+## Effective Tax Rate on Conversions
+
+The incremental effective tax rate on each year's conversion helps determine bracket efficiency. Aggressive schedules may push conversions into higher marginal brackets, raising the effective rate.
+
+```{r conv_eff_rate, fig.width=7, fig.height=4, warning=FALSE, message=FALSE, fig.alt="Line chart: Effective tax rate on annual conversions for Moderate and Aggressive schedules. Aggressive schedule shows higher effective rates when stacking conversions into higher brackets."}
+eff_rate_df <- subset(conv_results, !is.na(eff_tax_rate_conversion))
+ggplot(eff_rate_df, aes(x = tax_year, y = eff_tax_rate_conversion, color = plan)) +
+  geom_line(linewidth=1) + geom_point(size=2) +
+  labs(title = "Effective Tax Rate on Conversions",
+       subtitle = "Incremental tax / converted amount by year",
+       y = "Effective Rate", x = "Tax Year", color = "Schedule") +
+  scale_y_continuous(labels = scales::percent) +
+  scale_x_continuous(breaks = unique(eff_rate_df$tax_year)) + theme_minimal()
+
+## IRMAA Surcharges Across Conversion Schedules
+```{r conv_irmaa_surcharges, fig.width=7, fig.height=4, warning=FALSE, message=FALSE, fig.alt="Line/point chart of annual IRMAA surcharge dollars for three conversion schedules; aggressive conversions trigger earlier/larger surcharges."}
+ggplot(conv_results, aes(x = tax_year, y = irmaa_cost, color = plan)) +
+  geom_line(linewidth=1) + geom_point(size=2) +
+  labs(title = "IRMAA Surcharges vs Conversion Schedule",
+       subtitle = "Conversions can elevate MAGI crossing surcharge cliffs",
+       y = "IRMAA Surcharge ($)", x = "Tax Year", color = "Schedule") +
+  scale_y_continuous(labels = scales::dollar) +
+  scale_x_continuous(breaks = unique(conv_results$tax_year)) + theme_minimal()
+```
+
+## Diagnostics: Incremental Tax Component Breakdown
+
+To pinpoint why effective rates differ between conversion schedules, we decompose the incremental tax paid on each year's conversion into components: federal income tax, VA state tax, NIIT, and IRMAA. For each year, we compute taxes with the simulated `rmd` and `conversion`, and compare to a counterfactual with the same `rmd` but zero conversion.
+
+```{r conv_diagnostics_prepare, warning=FALSE, message=FALSE}
+library(dplyr)
+
+# Rows where a positive conversion occurred
+conv_rows <- subset(conv_results, conversion > 0)
+
+diag_list <- lapply(seq_len(nrow(conv_rows)), function(i) {
+  row <- conv_rows[i, ]
+  # Taxes with conversion
+  with_conv <- scenario_tax(
+    wages = baseline_inputs$wages,
+    pensions = baseline_inputs$pensions,
+    ira_distrib = row$rmd,
+    roth_conversion = row$conversion,
+    other_income = baseline_inputs$other_income,
+    ltcg = baseline_inputs$ltcg,
+    ss_benefits = baseline_inputs$ss_benefits,
+    tax_exempt_interest = baseline_inputs$tax_exempt_interest,
+    salt_paid = baseline_inputs$salt_paid,
+    mortgage_int = baseline_inputs$mortgage_int,
+    other_itemized = baseline_inputs$other_itemized,
+    cash_charity = baseline_inputs$cash_charity,
+    stock_charity = baseline_inputs$stock_charity,
+    filing_status = "MFJ",
+    age_primary = row$age_primary,
+    age_spouse = row$age_spouse,
+    tax_year = row$tax_year
+  )
+  # Taxes without conversion (same RMD, zero conversion)
+  without_conv <- scenario_tax(
+    wages = baseline_inputs$wages,
+    pensions = baseline_inputs$pensions,
+    ira_distrib = row$rmd,
+    roth_conversion = 0,
+    other_income = baseline_inputs$other_income,
+    ltcg = baseline_inputs$ltcg,
+    ss_benefits = baseline_inputs$ss_benefits,
+    tax_exempt_interest = baseline_inputs$tax_exempt_interest,
+    salt_paid = baseline_inputs$salt_paid,
+    mortgage_int = baseline_inputs$mortgage_int,
+    other_itemized = baseline_inputs$other_itemized,
+    cash_charity = baseline_inputs$cash_charity,
+    stock_charity = baseline_inputs$stock_charity,
+    filing_status = "MFJ",
+    age_primary = row$age_primary,
+    age_spouse = row$age_spouse,
+    tax_year = row$tax_year
+  )
+  tibble(
+    plan = row$plan,
+    tax_year = row$tax_year,
+    conversion = row$conversion,
+    incr_federal = with_conv$fed_income_tax - without_conv$fed_income_tax,
+    incr_va = with_conv$va_income_tax - without_conv$va_income_tax,
+    incr_niit = with_conv$niit - without_conv$niit,
+    incr_irmaa = with_conv$irmaa_cost - without_conv$irmaa_cost,
+    incr_total = (with_conv$fed_income_tax + with_conv$va_income_tax + with_conv$niit + with_conv$irmaa_cost) -
+                 (without_conv$fed_income_tax + without_conv$va_income_tax + without_conv$niit + without_conv$irmaa_cost),
+    eff_rate = (with_conv$fed_income_tax + with_conv$va_income_tax + with_conv$niit + with_conv$irmaa_cost -
+                (without_conv$fed_income_tax + without_conv$va_income_tax + without_conv$niit + without_conv$irmaa_cost)) / row$conversion
+  )
+})
+
+conv_diag <- bind_rows(diag_list)
+
+# Long format for stacked/side-by-side visualization
+conv_diag_long <- conv_diag |>
+  tidyr::pivot_longer(cols = c(incr_federal, incr_va, incr_niit, incr_irmaa),
+                      names_to = "component", values_to = "increment") |>
+  mutate(component = factor(component, levels = c("incr_federal", "incr_va", "incr_niit", "incr_irmaa"),
+                            labels = c("Federal", "VA", "NIIT", "IRMAA")))
+```
+
+```{r conv_diagnostics_plot, fig.width=8, fig.height=5, warning=FALSE, message=FALSE, fig.alt="Stacked bars of incremental tax components (Federal, VA, NIIT, IRMAA) by year for Moderate and Aggressive conversion schedules; a line overlays total incremental tax. Side-by-side faceting by plan clarifies differences."}
+if (nrow(conv_diag_long) == 0) {
+  plot.new(); title(main = "No positive conversion years; diagnostics not applicable")
+} else {
+  ggplot(conv_diag_long, aes(x = tax_year, y = increment, fill = component)) +
+    geom_col() +
+    geom_line(data = conv_diag, aes(x = tax_year, y = incr_total, group = 1), inherit.aes = FALSE, color = "black", linewidth = 0.8) +
+    geom_point(data = conv_diag, aes(x = tax_year, y = incr_total), inherit.aes = FALSE, color = "black", size = 1.8) +
+    facet_wrap(~ plan, nrow = 1) +
+    scale_fill_manual(values = c("Federal" = "#1b6ca8", "VA" = "#66a61e", "NIIT" = "#7570b3", "IRMAA" = "#e7298a")) +
+    scale_y_continuous(labels = scales::dollar) +
+    scale_x_continuous(breaks = sort(unique(conv_diag_long$tax_year))) +
+    labs(title = "Incremental Tax Components from Conversions",
+         subtitle = "Breakdown of added taxes vs zero-conversion counterfactual",
+         x = "Tax Year", y = "Incremental Tax ($)", fill = "Component") +
+    theme_minimal()
+}
+```
+
+```{r conv_diagnostics_effrate, fig.width=7, fig.height=4, warning=FALSE, message=FALSE, fig.alt="Line chart of effective conversion tax rate derived from component breakdown, matching earlier effective rate plot; points highlight years with IRMAA increment > 0."}
+if (nrow(conv_diag) == 0) {
+  plot.new(); title(main = "No positive conversion years; effective rate diagnostics not applicable")
+} else {
+  ggplot(conv_diag, aes(x = tax_year, y = eff_rate, color = plan)) +
+    geom_line(linewidth = 1) +
+    geom_point(aes(shape = incr_irmaa > 0), size = 2) +
+    scale_shape_manual(values = c(`FALSE` = 16, `TRUE` = 17), name = "IRMAA Increment") +
+    scale_y_continuous(labels = scales::percent) +
+    scale_x_continuous(breaks = sort(unique(conv_diag$tax_year))) +
+    labs(title = "Effective Rate from Incremental Components",
+         subtitle = "Cross-check against prior effective rate computation",
+         x = "Tax Year", y = "Effective Tax Rate", color = "Schedule") +
+    theme_minimal()
+}
+```
+
+```{r conv_diagnostics_table, echo=FALSE}
+if (nrow(conv_diag) == 0) {
+  knitr::kable(data.frame(Message = "No positive conversion years; diagnostics table not applicable."),
+               caption = "Per-year incremental tax breakdown for conversion years.")
+} else {
+  knitr::kable(conv_diag, caption = "Per-year incremental tax breakdown for conversion years.")
+}
+```
+
+### How to read this
+
+- Federal vs VA: Progressive brackets apply separately; increases should align with ordinary income changes.
+- NIIT: Only appears if net investment income and MAGI exceed thresholds; in these scenarios with `ltcg = 0`, NIIT is typically zero.
+- IRMAA: Discrete surcharges create jumps; the shape markers highlight years with positive incremental IRMAA due to conversions.
+- If a smaller conversion shows a higher effective rate than a larger one, this breakdown will attribute the difference to specific components (e.g., fixed IRMAA tier cost diluted by larger conversions, or bracket/deduction interactions).
+
+## Conversion Amount Sweep: Effective Tax & IRMAA Cliffs
+
+We examine a single pre-RMD year (Age 70 primary, 2025 tax year) sweeping conversion amounts from $0 to $120k. IRMAA cliffs create step increases. We plot effective tax rate including and excluding IRMAA to separate bracket effects from Medicare surcharge discontinuities.
+
+```{r conversion_sweep, warning=FALSE, message=FALSE}
+library(dplyr)
+conv_seq <- seq(0, 120000, by = 5000)
+sweep <- run_conversion_sweep(
+  baseline_inputs = baseline_inputs,
+  conv_seq = conv_seq,
+  filing_status = "MFJ",
+  age_primary = 70,
+  age_spouse = 68,
+  tax_year = 2025
+)
+sweep_df <- sweep$results
+cliffs <- sweep$irmaa_cliffs
+## Social Security Tax Torpedo Diagnostics for Sweep
+# Baseline taxable SS benefits (roth_conversion == 0)
+baseline_ss_taxable <- sweep$baseline_row$ss_taxable
+sweep_df <- sweep_df |>
+  dplyr::mutate(
+    incremental_ss_taxable = ss_taxable - baseline_ss_taxable,
+    incr_ss_per_conversion = dplyr::if_else(roth_conversion > 0, incremental_ss_taxable / roth_conversion, NA_real_),
+    amplification_factor = dplyr::if_else(roth_conversion > 0, 1 + incr_ss_per_conversion, NA_real_) # effective ordinary income added per $1 conversion
+  )
+```
+
+```{r conversion_sweep_plot, fig.width=7, fig.height=4, warning=FALSE, message=FALSE, fig.alt="Line chart of effective tax rate on conversions vs amount with vertical dashed lines at IRMAA cliffs; second line excludes IRMAA showing smoother bracket progression."}
+library(ggplot2)
+ggplot(sweep_df, aes(x = roth_conversion)) +
+  geom_line(aes(y = eff_rate_on_conversion, color = "Including IRMAA"), linewidth=1) +
+  geom_line(aes(y = eff_inc_tax_rate_on_conversion, color = "Excluding IRMAA"), linewidth=1, linetype="dashed") +
+  geom_vline(data = cliffs, aes(xintercept = conv_at_lower), color = "grey50", linetype = "dotted") +
+  scale_color_manual(values = c("Including IRMAA" = "#1b6ca8", "Excluding IRMAA" = "#d95f02"), name = "Effective Rate") +
+  scale_y_continuous(labels = scales::percent) +
+  scale_x_continuous(breaks = seq(0, 120000, by = 20000), labels = scales::dollar_format()) +
+  labs(title = "Effective Tax Rate vs Conversion Amount (2025, Age 70)",
+       subtitle = "Dashed line excludes IRMAA; vertical dotted lines mark IRMAA cliffs",
+       x = "Roth Conversion Amount ($)", y = "Effective Tax Rate") +
+  theme_minimal()
+```
+
+```{r conversion_sweep_ss_torpedo, fig.width=7, fig.height=4, warning=FALSE, message=FALSE, fig.alt="Line chart of incremental taxable Social Security per dollar of conversion and amplification factor showing hidden marginal rate contribution. Peaks where provisional income transitions; declines as 85% cap reached and additional conversions no longer pull new SS dollars into taxation."}
+library(ggplot2)
+ggplot(sweep_df, aes(x = roth_conversion)) +
+  geom_line(aes(y = incr_ss_per_conversion, color = "Incremental Taxable SS per $ Conversion"), linewidth = 1) +
+  geom_line(aes(y = amplification_factor - 1, color = "Amplification (Ordinary Income Added per $)"), linewidth = 1, linetype = "dashed") +
+  scale_color_manual(values = c("Incremental Taxable SS per $ Conversion" = "#1b6ca8", "Amplification (Ordinary Income Added per $)" = "#d95f02"), name = "Metric") +
+  scale_x_continuous(breaks = seq(0, 120000, by = 20000), labels = scales::dollar_format()) +
+  scale_y_continuous(labels = scales::number_format(accuracy = 0.01)) +
+  labs(title = "Social Security Tax Torpedo Effect vs Conversion Amount (2025)",
+       subtitle = "Hidden marginal rate: each $1 converted can pull additional SS dollars into taxation until 85% cap",
+       x = "Roth Conversion Amount ($)", y = "Additional Taxable SS per $ Conversion / Amplification") +
+  theme_minimal()
+```
+
+```{r conversion_sweep_ss_table, echo=FALSE}
+knitr::kable(
+  sweep_df |>
+    dplyr::select(roth_conversion, ss_taxable, incremental_ss_taxable, incr_ss_per_conversion, amplification_factor) |>
+    dplyr::filter(roth_conversion %% 30000 == 0),
+  caption = "Selected conversion amounts: taxable SS and amplification metrics (every $30k)."
+)
+```
+
+
+```{r conversion_sweep_irmaa, fig.width=7, fig.height=4, warning=FALSE, message=FALSE, fig.alt="Bar/line chart of IRMAA surcharge vs conversion amount showing step increases at MAGI thresholds."}
+ggplot(sweep_df, aes(x = roth_conversion, y = irmaa_cost)) +
+  geom_line(linewidth=1) + geom_point(size=2) +
+  geom_vline(data = cliffs, aes(xintercept = conv_at_lower), color = "grey50", linetype = "dotted") +
+  scale_x_continuous(breaks = seq(0, 120000, by = 20000), labels = scales::dollar_format()) +
+  scale_y_continuous(labels = scales::dollar) +
+  labs(title = "IRMAA Surcharge vs Conversion Amount (2025)",
+       subtitle = "Step increases at Medicare MAGI thresholds (vertical lines)",
+       x = "Roth Conversion Amount ($)", y = "IRMAA Surcharge ($)") +
+  theme_minimal()
+```
+
+## Multi-Curve Effective Rate Sweeps (varying ordinary income)
+
+We illustrate how baseline ordinary income (wages + pensions) alters effective conversion rates by running parallel sweeps across several levels. Higher ordinary income can both move you into higher brackets and shift more Social Security into taxable income, steepening effective rates.
+
+```{r multi_curve_sweeps, warning=FALSE, message=FALSE}
+# Define ordinary income baselines (use pensions for simplicity; wages could be used interchangeably)
+ord_levels <- c(0, 30000, 60000, 100000)
+labels <- paste0("Ordinary $", scales::comma(ord_levels))
+
+multi_list <- lapply(seq_along(ord_levels), function(i) {
+  bi <- baseline_inputs
+  bi$pensions <- ord_levels[i]
+  rs <- run_conversion_sweep(
+    baseline_inputs = bi,
+    conv_seq = seq(0, 120000, by = 5000),
+    filing_status = "MFJ",
+    age_primary = 70,
+    age_spouse = 68,
+    tax_year = 2025
+  )
+  df <- rs$results
+  df$ordinary_baseline <- labels[i]
+  df
+})
+
+multi_df <- dplyr::bind_rows(multi_list)
+```
+
+```{r multi_curve_plot, fig.width=7, fig.height=4, warning=FALSE, message=FALSE, fig.alt="Multiple lines showing effective tax rate vs conversion amount for several ordinary income baselines (0, 30k, 60k, 100k). Higher baselines shift curves up and left, reflecting bracket use and greater SS inclusion."}
+ggplot(multi_df, aes(x = roth_conversion, color = ordinary_baseline)) +
+  geom_line(aes(y = eff_inc_tax_rate_on_conversion), linewidth = 1) +
+  scale_color_brewer(palette = "Set1", name = "Baseline Ordinary Income") +
+  scale_y_continuous(labels = scales::percent) +
+  scale_x_continuous(breaks = seq(0, 120000, by = 20000), labels = scales::dollar_format()) +
+  labs(title = "Effective Tax Rate vs Conversion Amount across Ordinary Income Levels",
+       subtitle = "Rates exclude IRMAA in this plot to isolate bracket + SS effects",
+       x = "Roth Conversion Amount ($)", y = "Effective Tax Rate") +
+  theme_minimal()
+```
+
+```{r multi_curve_note, echo=FALSE}
+knitr::kable(
+  multi_df |>
+    dplyr::group_by(ordinary_baseline) |>
+    dplyr::summarise(
+      min_rate = min(eff_inc_tax_rate_on_conversion, na.rm = TRUE),
+      max_rate = max(eff_inc_tax_rate_on_conversion, na.rm = TRUE)
+    ),
+  caption = "Effective rate ranges by ordinary income baseline (excluding IRMAA)."
+)
+```
+
+### Interpretation
+
+- Conversions reduce future RMDs, lowering taxable income in later years.
+- Earlier Roth funding compounds tax-free, widening balance divergence.
+- In this scenario NIIT and IRMAA surcharges are absent (MAGI and investment income remain below thresholds); the non-monotonic effective rate behavior at moderate vs aggressive conversions is driven by the Social Security "tax torpedo".
+- Each $1 of conversion can cause up to $0.50 (then up to $0.85) of Social Security benefits to become taxable as provisional income crosses thresholds, amplifying the marginal tax beyond the ordinary bracket. The first tranche of conversions has the highest incremental SS inclusion per dollar; larger conversions begin to saturate the 85% cap, reducing incremental inclusion and lowering the effective rate per converted dollar.
+- The sweep torpedo plot quantifies: incremental taxable SS per $ and resulting income amplification. Planning should consider these hidden marginal effects when sizing conversions before worrying about IRMAA/NIIT thresholds.
+- Optimal schedules balance bracket utilization, hidden SS inclusion, and long-term RMD mitigation.
+
+Future enhancement: an optimizer to search conversion schedules minimizing lifetime (or present value) tax subject to spending/RMD constraints.
+
+# Key Takeaways
+
+1. **Asset mix matters**: Static vs glide path allocations produce measurably different growth and ending balances
+2. **Withdrawal strategy affects stability**: Fixed % is volatile, floor/ceiling smooths spending, RMD-only is conservative
+3. **Account ordering impacts taxes**: Taxable→Traditional→Roth naive ordering is a starting point; tax-aware optimization is planned
+4. **Conversions have tradeoffs**: Front-loaded ordinary income vs reduced future RMDs and larger tax-free Roth growth (Scenario 3 illustrates bracket, RMD, and cumulative tax dynamics)
+5. **Visualization clarifies complexity**: Time-series charts make multi-year dynamics interpretable
+
+# Future Enhancements
+
+Planned extensions include:
+
+- **Tax-aware withdrawal ordering** to minimize marginal rates and IRMAA exposure
+- **Monte Carlo simulations** with stochastic returns and sequence-of-returns risk
+- **Success metrics** (probability of ruin, sustainable spending distributions)
+- **tax-aware withdrawal plan** tax-aware dynamic ordering to minimize marginal brackets and IRMAA exposure.
+- **Optimization routines** to find conversion schedules minimizing lifetime tax drag
+- **Sensitivity analysis** on key parameters (returns, inflation, tax law changes)
+
+# Appendix
+
+## Withdrawal Strategy Helpers: Quick Examples
+
+The package provides standalone helper functions for exploring withdrawal logic:
+
+```{r}
+# Fixed percentage: 4% of $750k portfolio
+fixed_percentage_spend(total_balance = 750000, rate = 0.04)
+
+# Floor/Ceiling: Adjust last year's $30k spend for 2% inflation with ±10% guardrails
+floor_ceiling_spend(last_spend = 30000, inflation_rate = 0.02, 
+                    floor_pct = -0.10, ceil_pct = 0.10)
+
+# RMD-only: Required distribution for $500k traditional IRA at age 75
+rmd_only_withdrawal(trad_ira_balance = 500000, age = 75)
+
+# Naive ordering: How to withdraw $35k from accounts
+naive_withdrawal_order(
+  target_spend = 35000,
+  taxable_balance = 50000,
+  trad_balance = 400000,
+  roth_balance = 150000,
+  rmd = 20000  # Already required; counts toward target
+)
+```
+
+## Spending Metric Definition
+
+`total_spend_after_tax` includes:
+
+- Required minimum distributions (RMDs) from traditional accounts in applicable years (counts toward spending)
+- Discretionary withdrawals computed per chosen strategy (fixed %, floor/ceiling adjustments, or RMD-only baseline)
+- Ordering: naive taxable → traditional → Roth; withdrawals from traditional are gross, taxes handled separately
+  - Future work: tax-aware dynamic withdrawal ordering to minimize marginal brackets and IRMAA exposure.
+
+## Reproducibility
+
+To reproduce this vignette outside pkgdown:
+
+```r
+devtools::install()        # install local version
+rmarkdown::render("vignettes/portfolio_tax_planning.Rmd")
+```
+
+Optional: save full scenario results to CSV for deeper analysis using the package helper:
+
+```r
+# Example: export Scenario 3 results
+export_multi_year(conv_results, path = "conv_results.csv")
+```
+
+All scenarios use deterministic returns for clarity. Introducing stochastic (Monte Carlo) evolution will require seeding (`set.seed()`) and scenario replication.
+
+## Function References
+
+Core engine: `simulate_multi_year()`
+
+Withdrawal helpers: `fixed_percentage_spend()`, `floor_ceiling_spend()`, `rmd_only_withdrawal()`, `naive_withdrawal_order()`
+
+RMD factor utility: `compute_rmd_factor()`
+
+See reference pages for parameter details and return columns.

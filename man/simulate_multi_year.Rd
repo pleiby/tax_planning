@@ -23,7 +23,11 @@ simulate_multi_year(
   trad_mix_schedule = NULL,
   roth_mix_schedule = NULL,
   inflation_rate = NULL,
-  fee_rate = NULL
+  fee_rate = NULL,
+  withdrawal_strategy = "none",
+  withdrawal_rate = 0.04,
+  taxable_start = 0,
+  growth_taxable = 0.05
 )
 }
 \arguments{
@@ -64,9 +68,19 @@ simulate_multi_year(
 \item{inflation_rate}{Optional annual inflation rate; if supplied, expected returns are converted to real by subtracting this value.}
 
 \item{fee_rate}{Optional annual fee drag applied equally to both accounts after inflation adjustment.}
+
+\item{withdrawal_strategy}{Optional string specifying withdrawal strategy: "fixed_percentage" (default 4\%), "floor_ceiling", "rmd_only", or "none". If "none", no discretionary withdrawals occur.}
+
+\item{withdrawal_rate}{Fixed percentage spending rate when withdrawal_strategy == "fixed_percentage" (e.g., 0.04 for 4\% rule).}
+
+\item{taxable_start}{Starting taxable account balance (used for withdrawal ordering and growth modeling).}
+
+\item{growth_taxable}{Annual growth rate applied to taxable account after withdrawals.}
 }
 \value{
-Tibble with per-year balances, distributions, and tax metrics.
+Tibble with per-year balances, distributions, spending, and tax metrics including columns:
+trad_start, roth_start, taxable_start, rmd, conversion, withdrawal_* components, total_spend_after_tax,
+incremental_tax, eff_tax_rate_conversion, trad_end, roth_end, taxable_end, growth_trad_applied, growth_roth_applied.
 }
 \description{
 Order of operations per year:
@@ -79,28 +93,9 @@ Order of operations per year:
 }
 }
 \details{
-If asset mix parameters and expected returns are supplied, per-year growth rates are derived as the weighted sum of expected returns (optionally adjusted for inflation and fees). Otherwise the scalar growth_trad / growth_roth values are used. Applied growth rates are reported in columns \code{growth_trad_applied} and \code{growth_roth_applied}.
-}
-\examples{
-asset_returns <- c(stocks = 0.08, bonds = 0.03, cash = 0.01)
-trad_mix <- c(stocks = 0.60, bonds = 0.30, cash = 0.10)
-roth_mix <- c(stocks = 0.80, bonds = 0.15, cash = 0.05)
-simulate_multi_year(
-  baseline_inputs = list(wages=0,pensions=30000,ira_distrib=0,other_income=0,ltcg=0,
-    ss_benefits=40000,tax_exempt_interest=0,salt_paid=10000,mortgage_int=0,other_itemized=0,
-    cash_charity=2000,stock_charity=0),
-  years = 2,
-  start_year = 2025,
-  filing_status = "MFJ",
-  age_primary = 72,
-  age_spouse = 70,
-  trad_ira_start = 500000,
-  roth_start = 100000,
-  conversion_schedule = c(50000,50000),
-  asset_expected_returns = asset_returns,
-  trad_asset_mix = trad_mix,
-  roth_asset_mix = roth_mix,
-  inflation_rate = 0.02,
-  fee_rate = 0.001
-)
+Growth rates derive from either scalar inputs (growth_trad/growth_roth) or weighted expected returns
+if asset_expected_returns and mixes are supplied, with optional inflation and fee adjustments. Withdrawal
+strategies determine discretionary spending beyond mandatory RMDs and apply a naive taxable->traditional->Roth
+ordering (placeholder for future tax-aware optimization). All spending amounts are modeled as after-tax except
+traditional IRA RMD/extra amounts which have their tax impact reflected in total_tax_all.
 }
